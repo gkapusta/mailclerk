@@ -17,17 +17,18 @@
  *
  * Exit code 1 on any regression > 0.5 points vs baseline.
  *
- * NOTE: requires ANTHROPIC_API_KEY in env. Never runs in CI.
+ * NOTE: requires OPENROUTER_API_KEY (or EVAL_PROVIDER=claude-subscription). Never runs in CI.
  */
 
 import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
 import { judge, type JudgeResult } from "./scoring/llm-judge";
+import { assertEvalCredentials } from "./eval-backend";
 import { runDraftGeneratorFixture } from "./features/draft-generator";
 import { runCalendaringFixture } from "./features/calendaring-agent";
 import { runArchiveReadyFixture } from "./features/archive-ready-analyzer";
 
-// .env.local loader — feature-evals needs ANTHROPIC_API_KEY at runtime.
+// .env.local loader — feature-evals needs OPENROUTER_API_KEY at runtime.
 // Claude Code scrubs the env from subprocesses so .env.local is the
 // canonical source. No new deps.
 function loadEnvFile(path: string): void {
@@ -360,10 +361,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("ANTHROPIC_API_KEY is required. This eval runner is local-only.");
-    process.exit(1);
-  }
+  assertEvalCredentials();
 
   const reports: FeatureReport[] = [];
   let anyRegressions = false;
@@ -410,7 +408,7 @@ async function main(): Promise<void> {
   if (anyJudgeErrors) {
     console.error("\nEval FAILED: judge errors (judge call failed — not a model regression).");
     console.error(
-      "Check Anthropic API status or the judge response parser, not the feature output.",
+      "Check the eval backend status or the judge response parser, not the feature output.",
     );
     process.exit(1);
   }

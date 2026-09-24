@@ -60,7 +60,13 @@ rebuild_for_node() {
 rebuild_for_electron() {
     log_info "Rebuilding better-sqlite3 for Electron..."
     rm -rf node_modules/better-sqlite3/build node_modules/better-sqlite3/prebuilds 2>/dev/null || true
-    npx @electron/rebuild --force --build-from-source 2>/dev/null || {
+    # Building from source needs Xcode Command Line Tools; without them, fall
+    # back to the prebuilt binary for this Electron version.
+    npx @electron/rebuild --force --build-from-source 2>/dev/null || (
+        cd node_modules/better-sqlite3 &&
+        npx prebuild-install --runtime electron \
+            --target "$(node -p "require('electron/package.json').version")"
+    ) || {
         log_error "Failed to rebuild better-sqlite3 for Electron"
         exit 1
     }

@@ -72,7 +72,17 @@ export class CodexAgentProvider implements AgentProvider {
     const codex = new Codex({
       env: buildCodexEnv(),
       ...(codexPath ? { codexPathOverride: codexPath } : {}),
-      config: { mcp_servers: { [MCP_SERVER_NAME]: { url: mcpUrl } } },
+      config: {
+        mcp_servers: {
+          [MCP_SERVER_NAME]: {
+            url: mcpUrl,
+            // Codex asks before every MCP call, and with approvalPolicy "never"
+            // an ask is a refusal. Approval belongs to the app: the executor
+            // behind the bridge runs the orchestrator's permission gate.
+            default_tools_approval_mode: "approve",
+          },
+        },
+      },
     });
     const thread = codex.startThread({
       workingDirectory: this.getScratchDir(),
@@ -89,6 +99,8 @@ export class CodexAgentProvider implements AgentProvider {
 
     // agent_message items stream as growing snapshots; emit only the new suffix.
     const emittedTextLength = new Map<string, number>();
+    // The final answer, reported as the run summary like the Claude provider does.
+    let lastMessage = "";
 
     try {
       const { events } = await thread.runStreamed(fullPrompt, { signal: abortController.signal });
@@ -97,9 +109,15 @@ export class CodexAgentProvider implements AgentProvider {
           case "item.started":
           case "item.updated":
           case "item.completed": {
+            if (event.type === "item.completed" && event.item.type === "agent_message") {
+              lastMessage = event.item.text;
+            }
             yield* this.mapItem(event.type, event.item, emittedTextLength);
             break;
           }
+          case "turn.completed":
+            if (lastMessage) yield { type: "done", summary: lastMessage };
+            break;
           case "turn.failed":
             yield { type: "error", message: event.error.message };
             return { state: "failed" };
@@ -134,9 +152,12 @@ export class CodexAgentProvider implements AgentProvider {
   ): Generator<AgentEvent> {
     switch (item.type) {
       case "agent_message": {
-        const already = emittedTextLength.get(item.id) ?? 0;
-        if (item.text.length > already) {
-          yield { type: "text_delta", text: item.text.slice(already) };
+        const already = emittedTextLength.get(item.id);
+        if (item.text.length > (already ?? 0)) {
+          // Separate consecutive messages (e.g. a preamble before a tool call
+          // and the final answer) the way distinct paragraphs would be.
+          const separator = already === undefined && emittedTextLength.size > 0 ? "\n\n" : "";
+          yield { type: "text_delta", text: separator + item.text.slice(already ?? 0) };
           emittedTextLength.set(item.id, item.text.length);
         }
         return;

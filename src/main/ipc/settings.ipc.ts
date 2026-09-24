@@ -19,11 +19,11 @@ import {
   DEFAULT_MODEL_CONFIG,
   DEFAULT_FEATURE_PROVIDERS,
   DEFAULT_CLASSIFIER_CONFIG,
-  LlmProviderSchema,
   agentRuntimeForProvider,
   codexModelForTier,
   resolveModelId,
 } from "../../shared/types";
+import { migrateConfigToV4 } from "./config-migrations";
 import { resetAnalyzer } from "./analysis.ipc";
 import { resetArchiveReadyAnalyzer } from "./archive-ready.ipc";
 import { setOpenRouterApiKey, getUsageStats, getCallHistory } from "../services/llm-service";
@@ -126,35 +126,8 @@ export function getConfig(): Config {
     getStore().set("config", config);
   }
 
-  // v4 migration: this fork replaced Anthropic API / Ollama / Hostler /
-  // OpenCode / OpenClaw with OpenRouter + Claude/Codex subscriptions. Drop the
-  // removed keys and any feature routed to a backend that no longer exists
-  // (those features fall back to DEFAULT_FEATURE_PROVIDERS).
   if ((config.configVersion ?? 0) < 4) {
-    const legacy: Record<string, unknown> = { ...config };
-    for (const key of [
-      "anthropicApiKey",
-      "ollamaCloud",
-      "opencode",
-      "hostler",
-      "openclaw",
-      "backgroundAgentProvider",
-    ]) {
-      delete legacy[key];
-    }
-    const featureProviders: Record<string, LlmProvider> = {};
-    for (const [feature, provider] of Object.entries(config.featureProviders ?? {})) {
-      const parsed = LlmProviderSchema.safeParse(provider);
-      if (parsed.success) featureProviders[feature] = parsed.data;
-    }
-    const senderLookupProvider: SenderLookupProvider =
-      config.senderLookupProvider === "exa" ? "exa" : "llm";
-    const migrated: Config = {
-      ...(legacy as Config),
-      featureProviders,
-      senderLookupProvider,
-      configVersion: 4,
-    };
+    const migrated = migrateConfigToV4(config);
     getStore().set("config", migrated);
     return migrated;
   }
@@ -357,7 +330,9 @@ export function registerSettingsIpc(): void {
         "modelConfig" in config ||
         "featureProviders" in config ||
         "featureModels" in config ||
-        "classifier" in config
+        "classifier" in config ||
+        // Jev is enabled at analyzer construction only when a key exists
+        "openrouterApiKey" in config
       ) {
         resetAnalyzer();
         resetArchiveReadyAnalyzer();

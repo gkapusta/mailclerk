@@ -7,7 +7,7 @@
  */
 import { ArchiveReadyAnalyzer } from "../../../src/main/services/archive-ready-analyzer";
 import type { DashboardEmail } from "../../../src/shared/types";
-import { resolveModelId, DEFAULT_MODEL_CONFIG } from "../../../src/shared/types";
+import { evalJev, evalModelConfig } from "../eval-backend";
 
 interface ArchiveReadyFixtureInput {
   thread: DashboardEmail[];
@@ -29,7 +29,8 @@ export async function runArchiveReadyFixture(
       `[archive-ready] fixture ${fixtureId}: input must be { thread: DashboardEmail[], userEmail? }`,
     );
   }
-  const analyzer = new ArchiveReadyAnalyzer(resolveModelId(DEFAULT_MODEL_CONFIG.archiveReady));
+  const { provider, model } = evalModelConfig("archiveReady");
+  const analyzer = new ArchiveReadyAnalyzer(model, undefined, provider, evalJev());
   const result = await analyzer.analyzeThread(input.thread, input.userEmail);
   return JSON.stringify(result, null, 2);
 }

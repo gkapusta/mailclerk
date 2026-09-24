@@ -1,6 +1,6 @@
 /**
  * Unit tests for shared type schemas (Zod validation) and utility functions.
- * Tests the domain model schemas and resolveModelId function.
+ * Tests the domain model schemas and model/backend resolution.
  */
 import { test, expect } from "@playwright/test";
 import {
@@ -12,7 +12,10 @@ import {
   EAConfigSchema,
   CliToolConfigSchema,
   resolveModelId,
-  MODEL_TIER_IDS,
+  parseCodexModel,
+  agentRuntimeForProvider,
+  ClassifierConfigSchema,
+  OPENROUTER_TIER_MODELS,
   DEFAULT_MODEL_CONFIG,
   DEFAULT_ANALYSIS_PROMPT,
   DEFAULT_DRAFT_PROMPT,
@@ -185,29 +188,55 @@ test.describe("ModelConfig", () => {
 });
 
 test.describe("resolveModelId", () => {
-  test("resolves haiku tier to model ID", () => {
-    const id = resolveModelId("haiku");
-    expect(id).toBe(MODEL_TIER_IDS.haiku);
-    expect(id).toContain("haiku");
-  });
-
-  test("resolves sonnet tier to model ID", () => {
-    const id = resolveModelId("sonnet");
-    expect(id).toBe(MODEL_TIER_IDS.sonnet);
-    expect(id).toContain("sonnet");
-  });
-
-  test("resolves opus tier to model ID", () => {
-    const id = resolveModelId("opus");
-    expect(id).toBe(MODEL_TIER_IDS.opus);
-    expect(id).toContain("opus");
-  });
-
-  test("all tiers have non-empty model IDs", () => {
+  test("OpenRouter resolves tiers to OpenRouter slugs", () => {
     const tiers: ModelTier[] = ["haiku", "sonnet", "opus"];
     for (const tier of tiers) {
-      expect(resolveModelId(tier)).toBeTruthy();
+      expect(resolveModelId("openrouter", tier)).toBe(OPENROUTER_TIER_MODELS[tier]);
+      expect(resolveModelId("openrouter", tier)).toMatch(/^[a-z-]+\/[a-z0-9.-]+$/);
     }
+  });
+
+  test("OpenRouter per-feature override wins over the tier", () => {
+    expect(resolveModelId("openrouter", "haiku", "google/gemini-3.5-flash")).toBe(
+      "google/gemini-3.5-flash",
+    );
+    // Empty override falls back to the tier
+    expect(resolveModelId("openrouter", "haiku", "")).toBe(OPENROUTER_TIER_MODELS.haiku);
+  });
+
+  test("Claude subscription uses tier aliases and ignores OpenRouter overrides", () => {
+    expect(resolveModelId("claude-subscription", "opus", "google/gemini-3.5-flash")).toBe("opus");
+  });
+
+  test("Codex subscription encodes reasoning effort, round-tripping through parseCodexModel", () => {
+    expect(parseCodexModel(resolveModelId("codex-subscription", "haiku"))).toEqual({
+      effort: "low",
+    });
+    expect(parseCodexModel(resolveModelId("codex-subscription", "opus"))).toEqual({
+      effort: "high",
+    });
+    expect(() => parseCodexModel("anthropic/claude-sonnet-5")).toThrow();
+  });
+
+  test("only Codex runs on the Codex agent runtime", () => {
+    expect(agentRuntimeForProvider("codex-subscription")).toBe("codex");
+    expect(agentRuntimeForProvider("claude-subscription")).toBe("claude");
+    expect(agentRuntimeForProvider("openrouter")).toBe("claude");
+  });
+});
+
+test.describe("ClassifierConfigSchema", () => {
+  test("defaults to Jev with a symmetric unsure band", () => {
+    const cfg = ClassifierConfigSchema.parse({});
+    expect(cfg.engine).toBe("jev");
+    expect(cfg.jevModel).toBe("typesafe/jev-1.13");
+    expect(cfg.yesThreshold).toBeGreaterThan(0.5);
+    expect(cfg.noThreshold).toBeLessThan(0.5);
+  });
+
+  test("rejects thresholds on the wrong side of 0.5", () => {
+    expect(ClassifierConfigSchema.safeParse({ yesThreshold: 0.4 }).success).toBe(false);
+    expect(ClassifierConfigSchema.safeParse({ noThreshold: 0.6 }).success).toBe(false);
   });
 });
 
@@ -255,7 +284,8 @@ test.describe("ConfigSchema", () => {
       maxEmails: 100,
       model: "claude-sonnet-4-20250514",
       dryRun: true,
-      anthropicApiKey: "sk-test-key",
+      openrouterApiKey: "sk-or-test-key",
+      featureProviders: { analysis: "openrouter", drafts: "claude-subscription" },
       theme: "dark",
       undoSendDelay: 10,
       inboxDensity: "default",
@@ -266,6 +296,11 @@ test.describe("ConfigSchema", () => {
       },
     });
     expect(result.success).toBe(true);
+  });
+
+  test("rejects a removed backend in featureProviders", () => {
+    const result = ConfigSchema.safeParse({ featureProviders: { analysis: "ollama-cloud" } });
+    expect(result.success).toBe(false);
   });
 
   test("rejects invalid theme", () => {

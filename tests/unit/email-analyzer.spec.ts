@@ -37,7 +37,7 @@ function makeEmail(overrides: Partial<Email> = {}): Email {
 }
 
 function createAnalyzerWithMock(prompt?: string): EmailAnalyzer {
-  return new EmailAnalyzer("claude-sonnet-4-20250514", prompt);
+  return new EmailAnalyzer("anthropic/claude-sonnet-5", prompt, "openrouter");
 }
 
 // ---------------------------------------------------------------------------

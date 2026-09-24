@@ -1,16 +1,17 @@
 /**
- * Unit tests for the OpenCode MCP bridge.
+ * Unit tests for the MCP bridge.
  *
- * The bridge hosts an MCP HTTP server inside the worker, exposing the
- * orchestrator's tool registry to the spawned `opencode` server. Tests:
- *   - Start binds to 127.0.0.1 only; non-local requests are rejected.
- *   - tools/list returns the registered tools.
+ * The bridge hosts a stateless MCP HTTP server inside the worker, exposing the
+ * orchestrator's tool registry to the spawned `codex` CLI. Tests:
+ *   - Only /mcp is served.
+ *   - Separate clients can each initialize (Codex spawns one per run).
+ *   - tools/list returns the tools set for the current run.
  *   - tools/call delegates to the active toolExecutor.
  *   - Without an executor, tools fail gracefully.
  */
 import { test, expect } from "@playwright/test";
 import { z } from "zod";
-import { McpBridge } from "../../src/main/agents/providers/opencode/mcp-bridge";
+import { McpBridge } from "../../src/main/agents/providers/mcp-bridge";
 import type { AgentToolSpec, ToolExecutorFn } from "../../src/main/agents/types";
 
 const fakeTool: AgentToolSpec = {
@@ -19,40 +20,25 @@ const fakeTool: AgentToolSpec = {
   inputSchema: z.object({ id: z.string() }),
 };
 
-async function mcpInitialize(url: string): Promise<{ sessionId: string }> {
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2024-11-05",
-        capabilities: {},
-        clientInfo: { name: "test", version: "0.0.0" },
-      },
-    }),
+async function mcpInitialize(url: string): Promise<unknown> {
+  return mcpCall(url, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0.0.0" },
+    },
   });
-  const sessionId = resp.headers.get("mcp-session-id");
-  if (!sessionId) {
-    const body = await resp.text();
-    throw new Error(`No mcp-session-id header in initialize response (body=${body.slice(0, 200)})`);
-  }
-  return { sessionId };
 }
 
-async function mcpCall(
-  url: string,
-  sessionId: string,
-  body: Record<string, unknown>,
-): Promise<unknown> {
+async function mcpCall(url: string, body: Record<string, unknown>): Promise<unknown> {
   const resp = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      "mcp-session-id": sessionId,
     },
     body: JSON.stringify(body),
   });
@@ -78,7 +64,8 @@ test.describe("McpBridge", () => {
     // exercise it by hitting localhost (allowed) and verifying the negative
     // path indirectly: requests to /foo (wrong path) get 404.
     const bridge = new McpBridge();
-    const url = await bridge.start([fakeTool]);
+    bridge.setTools([fakeTool]);
+    const url = await bridge.start();
     try {
       const wrongPath = url.replace("/mcp", "/notmcp");
       const resp = await fetch(wrongPath, { method: "POST" });
@@ -88,12 +75,30 @@ test.describe("McpBridge", () => {
     }
   });
 
+  test("separate clients can each initialize", async () => {
+    const bridge = new McpBridge();
+    bridge.setTools([fakeTool]);
+    const url = await bridge.start();
+    try {
+      for (const _run of [1, 2]) {
+        const result = (await mcpInitialize(url)) as {
+          result?: { serverInfo?: { name: string } };
+          error?: unknown;
+        };
+        expect(result.error).toBeUndefined();
+        expect(result.result?.serverInfo?.name).toBe("mail-app-tools");
+      }
+    } finally {
+      await bridge.close();
+    }
+  });
+
   test("lists registered tools via tools/list", async () => {
     const bridge = new McpBridge();
-    const url = await bridge.start([fakeTool]);
+    bridge.setTools([fakeTool]);
+    const url = await bridge.start();
     try {
-      const { sessionId } = await mcpInitialize(url);
-      const result = (await mcpCall(url, sessionId, {
+      const result = (await mcpCall(url, {
         jsonrpc: "2.0",
         id: 2,
         method: "tools/list",
@@ -115,10 +120,10 @@ test.describe("McpBridge", () => {
     };
     bridge.setExecutor(executor);
 
-    const url = await bridge.start([fakeTool]);
+    bridge.setTools([fakeTool]);
+    const url = await bridge.start();
     try {
-      const { sessionId } = await mcpInitialize(url);
-      const result = (await mcpCall(url, sessionId, {
+      const result = (await mcpCall(url, {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
@@ -138,11 +143,11 @@ test.describe("McpBridge", () => {
 
   test("returns an error when no executor is registered", async () => {
     const bridge = new McpBridge();
-    const url = await bridge.start([fakeTool]);
+    bridge.setTools([fakeTool]);
+    const url = await bridge.start();
     try {
       // Intentionally do NOT register an executor.
-      const { sessionId } = await mcpInitialize(url);
-      const result = (await mcpCall(url, sessionId, {
+      const result = (await mcpCall(url, {
         jsonrpc: "2.0",
         id: 4,
         method: "tools/call",

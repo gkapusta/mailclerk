@@ -25,8 +25,14 @@
  */
 
 import { createMessage } from "../../../src/main/services/llm-service";
+import { resolveModelId } from "../../../src/shared/types";
+import { evalProvider } from "../eval-backend";
 
-const JUDGE_MODEL = "claude-opus-4-7";
+// The judge stays on the strongest tier of the eval backend so scores are comparable across runs.
+const judgeConfig = () => {
+  const provider = evalProvider();
+  return { provider, model: resolveModelId(provider, "opus") };
+};
 
 export interface JudgeResult {
   score: number;
@@ -104,12 +110,12 @@ Grade strictly. Respond with the JSON object only.`;
   try {
     const response = await createMessage(
       {
-        model: JUDGE_MODEL,
+        model: judgeConfig().model,
         max_tokens: 512,
         system: [{ type: "text", text: JUDGE_SYSTEM_PROMPT }],
         messages: [{ role: "user", content: userContent }],
       },
-      { caller: `eval-judge:${fixtureId}` },
+      { caller: `eval-judge:${fixtureId}`, provider: judgeConfig().provider },
     );
     const block = response.content.find((b) => b.type === "text");
     if (!block || block.type !== "text") {

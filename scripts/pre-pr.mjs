@@ -29,7 +29,8 @@
  *                               updates in place on repeat runs
  *   stdout                    — progress + final verdict
  *
- * Local-only. Requires ANTHROPIC_API_KEY in .env.local or env.
+ * Local-only. Evals need OPENROUTER_API_KEY in .env.local or env (or
+ * EVAL_PROVIDER=claude-subscription); agentic-verify uses the Claude Code login.
  */
 
 import { execSync, spawnSync } from "node:child_process";
@@ -228,8 +229,10 @@ function runPhase(name, cmd, argv, opts = {}) {
 // ============================================================
 
 async function main() {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("ANTHROPIC_API_KEY is required. Put it in .env.local (see .env.local.example).");
+  if (!process.env.OPENROUTER_API_KEY && !process.env.EVAL_PROVIDER) {
+    console.error(
+      "OPENROUTER_API_KEY is required (or set EVAL_PROVIDER=claude-subscription). Put it in .env.local.",
+    );
     process.exit(1);
   }
 

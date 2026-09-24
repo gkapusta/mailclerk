@@ -429,11 +429,10 @@ test.describe("Settings Panel - Persistence", () => {
   });
 });
 
-// These tests use ONLY the opencode + backgroundAgentProvider config keys.
-// The electron-store config is shared across parallel e2e workers (only the
-// DB is per-worker), and tests/e2e/hostler-settings.spec.ts owns the hostler
-// key — touching it here would let fullyParallel workers race on it.
-test.describe("Settings Panel - Agent Drafter runtime picker", () => {
+// These tests use ONLY the featureProviders / featureModels config keys. The
+// electron-store config is shared across parallel e2e workers (only the DB is
+// per-worker), so no other spec may touch them.
+test.describe("Settings Panel - AI backends", () => {
   test.describe.configure({ mode: "serial" });
   let electronApp: ElectronApplication;
   let page: Page;
@@ -442,23 +441,15 @@ test.describe("Settings Panel - Agent Drafter runtime picker", () => {
     const result = await launchElectronApp({ workerIndex: testInfo.workerIndex });
     electronApp = result.app;
     page = result.page;
-    // Gate state must exist before Settings first mounts — the General tab
-    // reads it from the general-config query fetched on mount.
-    await page.evaluate(() =>
-      window.api.settings.set({
-        backgroundAgentProvider: "claude",
-        opencode: { enabled: true },
-      }),
-    );
+    // Routing must be at defaults before Settings first mounts — the AI
+    // section hydrates once from the general-config query.
+    await page.evaluate(() => window.api.settings.set({ featureProviders: {}, featureModels: {} }));
   });
 
   test.afterAll(async () => {
     if (page) {
       await page.evaluate(() =>
-        window.api.settings.set({
-          backgroundAgentProvider: "claude",
-          opencode: { enabled: false },
-        }),
+        window.api.settings.set({ featureProviders: {}, featureModels: {} }),
       );
     }
     if (electronApp) {
@@ -466,83 +457,49 @@ test.describe("Settings Panel - Agent Drafter runtime picker", () => {
     }
   });
 
-  test("an enabled runtime is selectable in the Agent Drafter row", async () => {
+  test("shows backends, classifier and per-feature routing", async () => {
     await page.locator("button[title='Settings']").click();
     await expect(page.locator("h1:has-text('Settings')")).toBeVisible({ timeout: 5000 });
 
-    const select = page.getByLabel("Provider for Agent Drafter");
-    await select.scrollIntoViewIfNeeded();
-    await expect(select.locator("option[value='opencode']")).toBeEnabled();
-  });
+    await expect(page.locator("h3:has-text('AI Backends')")).toBeVisible();
+    await expect(page.getByLabel("OpenRouter API key")).toBeVisible();
+    await expect(page.locator("h3:has-text('Triage Classifier')")).toBeVisible();
+    await expect(page.getByLabel("Engine")).toHaveValue("jev");
 
-  test("selecting an external runtime persists only after Save Changes", async () => {
-    const select = page.getByLabel("Provider for Agent Drafter");
-    await select.selectOption("opencode");
-
-    // The model column is replaced by the Extensions hint while an external
-    // runtime is selected.
-    await expect(page.getByRole("button", { name: "Model set in Extensions" })).toBeVisible();
-
-    // Old UI persisted on change; the consolidated row stages until Save.
-    const before = (await page.evaluate(() => window.api.settings.get())) as {
-      data?: { backgroundAgentProvider?: string };
-    };
-    expect(before.data?.backgroundAgentProvider ?? "claude").toBe("claude");
-
-    await page.getByRole("button", { name: "Save Changes" }).click();
-    await expect
-      .poll(async () => {
-        const cfg = (await page.evaluate(() => window.api.settings.get())) as {
-          data?: { backgroundAgentProvider?: string };
-        };
-        return cfg.data?.backgroundAgentProvider;
-      })
-      .toBe("opencode");
-  });
-
-  test("selecting an LLM provider returns the runtime to Claude and restores the model select", async () => {
-    const select = page.getByLabel("Provider for Agent Drafter");
-    await select.selectOption("anthropic");
-
-    await expect(page.getByLabel("Model tier for Agent Drafter")).toBeVisible();
-
-    await page.getByRole("button", { name: "Save Changes" }).click();
-    await expect
-      .poll(async () => {
-        const cfg = (await page.evaluate(() => window.api.settings.get())) as {
-          data?: { backgroundAgentProvider?: string };
-        };
-        return cfg.data?.backgroundAgentProvider;
-      })
-      .toBe("claude");
-  });
-
-  // Same serial describe (same worker) as the tests above: they all mutate
-  // the shared backgroundAgentProvider/opencode keys.
-  test("shows the fallback warning and keeps the saved runtime selected when gated off", async ({}, testInfo) => {
-    // A saved runtime whose Extensions gates are no longer met — the row must
-    // surface the fallback instead of silently misrepresenting where drafts
-    // run. The state must exist before Settings first mounts, so relaunch.
-    await page.evaluate(() =>
-      window.api.settings.set({
-        backgroundAgentProvider: "opencode",
-        opencode: { enabled: false },
-      }),
+    // Fresh-install defaults: drafts on the Claude subscription, sender lookup on OpenRouter
+    await expect(page.getByLabel("Backend for Draft Generation")).toHaveValue(
+      "claude-subscription",
     );
-    await closeApp(electronApp);
-    const result = await launchElectronApp({ workerIndex: testInfo.workerIndex });
-    electronApp = result.app;
-    page = result.page;
+    await expect(page.getByLabel("Backend for Sender Lookup")).toHaveValue("openrouter");
+  });
 
-    await page.locator("button[title='Settings']").click();
-    await expect(page.locator("h1:has-text('Settings')")).toBeVisible({ timeout: 5000 });
+  test("the OpenRouter model field only appears for OpenRouter features", async () => {
+    await expect(page.getByLabel("OpenRouter model for Sender Lookup")).toBeVisible();
+    await expect(page.getByLabel("OpenRouter model for Draft Generation")).toHaveCount(0);
+  });
 
-    const select = page.getByLabel("Provider for Agent Drafter");
-    await select.scrollIntoViewIfNeeded();
-    await expect(select).toHaveValue("opencode");
-    await expect(select.locator("option[value='opencode']")).toBeDisabled();
-    await expect(
-      page.getByText(/OpenCode is disabled — background drafts fall back to the built-in agent/),
-    ).toBeVisible();
+  test("routing changes persist only after Save AI settings", async () => {
+    const drafter = page.getByLabel("Backend for Agent Drafter");
+    await drafter.scrollIntoViewIfNeeded();
+    await drafter.selectOption("codex-subscription");
+    await page.getByLabel("OpenRouter model for Sender Lookup").fill("google/gemini-3.5-flash");
+
+    const before = (await page.evaluate(() => window.api.settings.get())) as {
+      data?: { featureProviders?: Record<string, string> };
+    };
+    expect(before.data?.featureProviders?.agentDrafter).toBeUndefined();
+
+    await page.getByRole("button", { name: "Save AI settings" }).click();
+    await expect
+      .poll(async () => {
+        const cfg = (await page.evaluate(() => window.api.settings.get())) as {
+          data?: {
+            featureProviders?: Record<string, string>;
+            featureModels?: Record<string, string>;
+          };
+        };
+        return [cfg.data?.featureProviders?.agentDrafter, cfg.data?.featureModels?.senderLookup];
+      })
+      .toEqual(["codex-subscription", "google/gemini-3.5-flash"]);
   });
 });

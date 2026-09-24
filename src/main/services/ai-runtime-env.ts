@@ -15,6 +15,10 @@ import { createLogger } from "./logger";
 
 const log = createLogger("ai-runtime");
 
+// This module runs in both the ESM main bundle and the CJS agent worker, so a
+// bare `require` isn't available everywhere; Rollup shims import.meta.url in CJS.
+const moduleRequire = createRequire(import.meta.url);
+
 /**
  * Resolve the platform-specific `claude` binary the SDK spawns, rewriting any
  * `app.asar` path component to `app.asar.unpacked`.
@@ -50,7 +54,7 @@ export const resolveClaudeCodeExecutable = (() => {
       // exposes specific subpaths, so Node throws ERR_PACKAGE_PATH_NOT_EXPORTED
       // for anything not listed. Resolving the package name itself goes through
       // the `.` export and returns sdk.mjs, which gives us a stable anchor.
-      const sdkEntryPath = require.resolve("@anthropic-ai/claude-agent-sdk");
+      const sdkEntryPath = moduleRequire.resolve("@anthropic-ai/claude-agent-sdk");
       const sdkReq = createRequire(sdkEntryPath);
       const ext = process.platform === "win32" ? ".exe" : "";
       const base = "@anthropic-ai/claude-agent-sdk";
@@ -222,7 +226,7 @@ export const resolveCodexExecutable = (() => {
       const platformPackage =
         process.arch === "arm64" ? "@openai/codex-darwin-arm64" : "@openai/codex-darwin-x64";
       try {
-        const codexReq = createRequire(require.resolve("@openai/codex/package.json"));
+        const codexReq = createRequire(moduleRequire.resolve("@openai/codex/package.json"));
         const pkgJson = codexReq.resolve(`${platformPackage}/package.json`);
         const binary = path.join(path.dirname(pkgJson), "vendor", triple, "bin", "codex");
         const unpacked = binary.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");

@@ -15,7 +15,7 @@
  * The agent uses ONLY the chrome-devtools MCP for app interaction.
  * No file access, no bash, no shell — sandboxed by tool whitelist.
  *
- * Local-only. Never CI. Requires ANTHROPIC_API_KEY (loaded from
+ * Local-only. Never CI. Runs on the local Claude Code login (loaded from
  * .env.local).
  *
  * Usage:
@@ -130,10 +130,8 @@ if (!["verify-diff", "explore"].includes(MODE)) {
   process.exit(1);
 }
 
-if (!process.env.ANTHROPIC_API_KEY) {
-  console.error(`ANTHROPIC_API_KEY is required. Put it in .env.local (see .env.local.example).`);
-  process.exit(1);
-}
+// The verifier drives the Claude Agent SDK, which uses the local Claude Code
+// login when no ANTHROPIC_API_KEY is set.
 
 // ============================================================
 // Paths

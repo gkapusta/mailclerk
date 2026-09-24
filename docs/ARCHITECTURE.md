@@ -1,6 +1,6 @@
 # Architecture
 
-Exo is a desktop Gmail client built with Electron, React, TypeScript, and Tailwind CSS. AI features run through Claude (Anthropic SDK + Claude Agent SDK).
+Exo is a desktop Gmail client built with Electron, React, TypeScript, and Tailwind CSS. AI features run on OpenRouter (Anthropic-compatible API), the local Claude Code login (Claude Agent SDK), or the local Codex login (Codex SDK); triage asks Jev (TypeSafe, via OpenRouter) first.
 
 ## System Diagram
 
@@ -76,7 +76,7 @@ All IPC is `ipcMain.handle` / `ipcRenderer.invoke` (request-response). The chann
 
 ### Analysis
 1. PrefetchService queues unanalyzed emails after sync
-2. `EmailAnalyzer.analyze()` calls Claude via `AnthropicService.createMessage()`
+2. `EmailAnalyzer.analyze()` asks Jev, escalating unsure cases to the analysis LLM via `createMessage()`
 3. Returns `{ needs_reply, reason, priority }`, stored in `analyses` table
 4. Renderer reads analysis alongside email data
 
@@ -105,7 +105,7 @@ Key tables (25+ total):
 - **`accounts`** — multi-inbox account records
 - **`sync_state`** — per-account history IDs for incremental sync
 - **`sender_profiles`** — cached web-search results for sender info
-- **`llm_calls`** — every Claude API call (cost tracking, managed by AnthropicService)
+- **`llm_calls`** — every LLM and Jev call (cost tracking, managed by llm-service)
 - **`memories`** / **`draft_memories`** — persistent user preferences for draft generation
 - **`agent_audit_log`** — agent tool call audit trail
 - **`emails_fts`** — FTS5 virtual table for full-text search
@@ -134,11 +134,9 @@ src/main/agents/
 ├── types.ts                 # AgentContext, AgentTask interfaces
 ├── providers/
 │   ├── registry.ts                    # Provider registry
-│   ├── claude-agent-provider.ts       # Claude Agent SDK provider
-│   ├── opencode/                      # OpenCode provider (local `opencode serve` + MCP bridge)
-│   ├── hostler/                       # Hostler provider (hosted cloud sandbox via hostler.dev;
-│   │                                  #   tools execute locally via Hostler's client-tools loop)
-│   └── remote-conversation-provider.ts # Remote provider protocol
+│   ├── claude-agent-provider.ts       # Claude Agent SDK (Claude subscription or OpenRouter)
+│   ├── codex-agent-provider.ts        # Codex CLI on the ChatGPT subscription
+│   └── mcp-bridge.ts                  # Local HTTP MCP server exposing mail tools to Codex
 ├── private-providers.ts     # import.meta.glob for private providers
 ├── private-providers-main.ts
 └── tools/
@@ -154,13 +152,22 @@ src/main/agents/
 
 ## Infrastructure
 
-### AnthropicService (`src/main/services/anthropic-service.ts`)
-All Claude API calls go through `createMessage()`. Provides:
-- Exponential backoff retry on rate limits, server errors, connection errors
-- Per-call cost tracking in `llm_calls` table (model-aware pricing)
+### LLM service (`src/main/services/llm-service.ts`)
+All one-shot LLM calls go through `createMessage(params, { provider, caller })`, where
+`provider` is `openrouter`, `claude-subscription` or `codex-subscription` (resolve it with
+`getFeatureModelConfig(feature)`). Params and responses use the Anthropic Messages shape for
+every backend; the subscription backends are adapted in `subscription-llm.ts`. Provides:
+- Exponential backoff retry on OpenRouter rate limits, server errors, connection errors
+- Per-call cost tracking in `llm_calls` (OpenRouter's reported `usage.cost`; subscriptions record 0)
 - Caller attribution (which service made the call)
 - Timeout support via AbortController
-- Test seam: `_setClientForTesting()` replaces the SDK client
+- `webSearch: true` enables each backend's own web search (sender lookup)
+- Test seam: `_setClientForTesting()` replaces the OpenRouter client
+
+### Jev classifier (`src/main/services/jev-classifier.ts`)
+Triage (`EmailAnalyzer`, `ArchiveReadyAnalyzer`) asks Jev a yes/no question first. p ≥ yes
+threshold or ≤ no threshold is final; anything between escalates to the feature's LLM, and the
+stored `reason` says which path decided. Test seam: `_setJevClientForTesting()`.
 
 ### Logger (`src/main/services/logger.ts`)
 Structured logging via pino. Use `createLogger("namespace")` — never raw `console.log`.

@@ -7,7 +7,7 @@
  */
 import { CalendaringAgent } from "../../../src/main/services/calendaring-agent";
 import type { Email } from "../../../src/shared/types";
-import { resolveModelId, DEFAULT_MODEL_CONFIG } from "../../../src/shared/types";
+import { evalModelConfig } from "../eval-backend";
 
 interface CalendaringFixtureInput {
   email: Email;
@@ -29,7 +29,8 @@ export async function runCalendaringFixture(
   if (!isInput(input)) {
     throw new Error(`[calendaring-agent] fixture ${fixtureId}: input must be { email }`);
   }
-  const agent = new CalendaringAgent(resolveModelId(DEFAULT_MODEL_CONFIG.calendaring));
+  const { provider, model } = evalModelConfig("calendaring");
+  const agent = new CalendaringAgent(model, undefined, provider);
   const result = await agent.analyze(input.email);
   return JSON.stringify(result, null, 2);
 }

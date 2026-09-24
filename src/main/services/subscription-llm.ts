@@ -104,6 +104,25 @@ export function synthesizeMessage(args: {
   };
 }
 
+// Each call is a CLI process (hundreds of MB for Claude Code). Callers like the
+// prefetch queue run up to 10 analyses at once, so cap concurrent spawns.
+const MAX_CONCURRENT_CLI_CALLS = 3;
+let activeCliCalls = 0;
+const waitingCliCalls: Array<() => void> = [];
+
+async function withCliSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeCliCalls >= MAX_CONCURRENT_CLI_CALLS) {
+    await new Promise<void>((resolve) => waitingCliCalls.push(resolve));
+  }
+  activeCliCalls++;
+  try {
+    return await fn();
+  } finally {
+    activeCliCalls--;
+    waitingCliCalls.shift()?.();
+  }
+}
+
 // A scratch cwd so neither CLI ever reads project files or CLAUDE.md/AGENTS.md
 // from wherever the app was launched.
 let _scratchDir: string | null = null;
@@ -112,7 +131,14 @@ function scratchDir(): string {
   return _scratchDir;
 }
 
-export async function callClaudeSubscription(
+export function callClaudeSubscription(
+  params: MessageCreateParamsNonStreaming,
+  options: SubscriptionCallOptions,
+): Promise<SubscriptionResult> {
+  return withCliSlot(() => runClaudeSubscription(params, options));
+}
+
+async function runClaudeSubscription(
   params: MessageCreateParamsNonStreaming,
   options: SubscriptionCallOptions,
 ): Promise<SubscriptionResult> {
@@ -169,7 +195,14 @@ export async function callClaudeSubscription(
   }
 }
 
-export async function callCodexSubscription(
+export function callCodexSubscription(
+  params: MessageCreateParamsNonStreaming,
+  options: SubscriptionCallOptions,
+): Promise<SubscriptionResult> {
+  return withCliSlot(() => runCodexSubscription(params, options));
+}
+
+async function runCodexSubscription(
   params: MessageCreateParamsNonStreaming,
   options: SubscriptionCallOptions,
 ): Promise<SubscriptionResult> {

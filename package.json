@@ -156,7 +156,9 @@
     ],
     "asarUnpack": [
       "node_modules/@anthropic-ai/claude-agent-sdk/**",
-      "node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+      "node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "node_modules/@openai/codex/**",
+      "node_modules/@openai/codex-*/**"
     ],
     "files": [
       "out/**/*",
@@ -171,5 +173,11 @@
     "directories": {
       "output": "release"
     }
+  },
+  "allowScripts": {
+    "better-sqlite3@12.8.0": true,
+    "electron@41.10.7": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.27.4": true
   }
 }

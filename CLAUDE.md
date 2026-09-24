@@ -151,7 +151,8 @@ Desktop Gmail client with AI-powered email analysis and draft generation. Built 
 - **Thread view**: Emails grouped by thread with expandable message details (To/From/Date)
 
 ### AI-Powered Features
-- **Email analysis**: Claude detects which emails need replies with priority levels (high/medium/low)
+- **AI backends**: every feature runs on OpenRouter, the local Claude Code login, or the local Codex login (Settings → AI). See `docs/plans/2026-09-24-ai-backends.md`
+- **Email analysis**: Jev (TypeSafe, via OpenRouter) decides which emails need replies; unsure cases escalate to the analysis LLM
 - **Draft generation**: AI-generated reply drafts considering analysis context
 - **Sender lookup**: Web search via Claude to find sender info (role, company, background) - displayed in sidebar panel
 - **Draft refinement**: Iteratively improve drafts with feedback ("make this more informal")
@@ -357,8 +358,8 @@ Run them with `npm run test:problematic` for debugging.
 
 ## Infrastructure
 
-### AnthropicService (`src/main/services/anthropic-service.ts`)
-All LLM calls go through `createMessage()`. Handles retry with exponential backoff on rate limits / server errors, records every call to `llm_calls` table for cost tracking (model-aware pricing), and supports caller attribution. For testing, use `_setClientForTesting()` to inject a mock client.
+### LLM service (`src/main/services/llm-service.ts`)
+All one-shot LLM calls go through `createMessage(params, { provider, caller })`; get `{ provider, model }` from `getFeatureModelConfig(feature)`. Handles retry with exponential backoff on OpenRouter rate limits / server errors, records every call to `llm_calls` (OpenRouter's reported cost; subscriptions cost 0), and supports caller attribution. For testing, use `_setClientForTesting()` to inject a mock OpenRouter client and `_setJevClientForTesting()` for Jev.
 
 ### Logger (`src/main/services/logger.ts`)
 Use `createLogger("namespace")` — never raw `console.log`. Outputs JSON lines to daily log files with 7-day retention, plus pretty console output in dev. Redaction policy: email body, subject, snippet, and prompt fields are automatically redacted. Only log IDs (email_id, account_id, thread_id).
@@ -377,7 +378,7 @@ Run `npm run eval` before any prompt change. The eval harness (`tests/evals/`) r
 
 ## Environment Variables
 
-- `ANTHROPIC_API_KEY` - Required for Claude API
+- `OPENROUTER_API_KEY` - Evals / pre-pr only (the app keeps its key in Settings → AI); `EVAL_PROVIDER` / `EVAL_CLASSIFIER=jev` pick the eval backend
 - `EXO_TEST_MODE=true` - Use mock data for testing
 - `EXO_DEMO_MODE=true` - Use demo data without real API calls
 - `EXO_USER_DATA_DIR` - Absolute-path override for the app data dir, honored even when packaged (used by `tests/packaged/` for isolation; never `export` it persistently)

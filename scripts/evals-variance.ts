@@ -152,8 +152,8 @@ async function analyzeFixture(
 }
 
 async function main(): Promise<void> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("ANTHROPIC_API_KEY missing — set it in .env.local.");
+  if (!process.env.OPENROUTER_API_KEY && !process.env.EVAL_PROVIDER) {
+    console.error("OPENROUTER_API_KEY missing (or set EVAL_PROVIDER) — set it in .env.local.");
     process.exit(1);
   }
 

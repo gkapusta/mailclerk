@@ -1,5 +1,6 @@
 /**
- * Unit tests for AnthropicService — the centralized Claude API wrapper.
+ * Unit tests for llm-service — the central wrapper for one-shot LLM calls.
+ * These exercise the OpenRouter path (Anthropic-compatible Messages API).
  *
  * Tests cover: happy path, retry logic, cost recording, timeout,
  * error recording, and query functions (getUsageStats, getCallHistory).
@@ -123,6 +124,8 @@ function makeSuccessResponse(model: string = "claude-sonnet-4-20250514") {
       output_tokens: 50,
       cache_read_input_tokens: 20,
       cache_creation_input_tokens: 10,
+      // OpenRouter reports the charged amount in USD
+      cost: 0.0011,
     },
   };
 }
@@ -158,7 +161,10 @@ test.describe("AnthropicService", () => {
     const { client } = createMockClient("success");
     _setClientForTesting(client);
 
-    const result = await createMessage(makeTestParams(), { caller: "test" });
+    const result = await createMessage(makeTestParams(), {
+      caller: "test",
+      provider: "openrouter",
+    });
 
     expect(result.id).toBe("msg_test_123");
     expect(result.content[0]).toEqual({ type: "text", text: "Hello, world!" });
@@ -169,7 +175,10 @@ test.describe("AnthropicService", () => {
     const { client, calls } = createMockClient("rate-limit-then-success", 2);
     _setClientForTesting(client);
 
-    const result = await createMessage(makeTestParams(), { caller: "test-retry" });
+    const result = await createMessage(makeTestParams(), {
+      caller: "test-retry",
+      provider: "openrouter",
+    });
 
     expect(result.id).toBe("msg_test_123");
     // Should have made 3 calls: 2 failures + 1 success
@@ -180,7 +189,10 @@ test.describe("AnthropicService", () => {
     const { client, calls } = createMockClient("server-error-then-success", 2);
     _setClientForTesting(client);
 
-    const result = await createMessage(makeTestParams(), { caller: "test-server-retry" });
+    const result = await createMessage(makeTestParams(), {
+      caller: "test-server-retry",
+      provider: "openrouter",
+    });
 
     expect(result.id).toBe("msg_test_123");
     expect(calls.length).toBe(3);
@@ -190,9 +202,9 @@ test.describe("AnthropicService", () => {
     const { client, calls } = createMockClient("always-fail");
     _setClientForTesting(client);
 
-    await expect(createMessage(makeTestParams(), { caller: "test-no-retry" })).rejects.toThrow(
-      "Bad request",
-    );
+    await expect(
+      createMessage(makeTestParams(), { caller: "test-no-retry", provider: "openrouter" }),
+    ).rejects.toThrow("Bad request");
 
     // Should have made exactly 1 call — no retries
     expect(calls.length).toBe(1);
@@ -204,6 +216,7 @@ test.describe("AnthropicService", () => {
 
     await createMessage(makeTestParams(), {
       caller: "test-cost",
+      provider: "openrouter",
       emailId: "email-123",
       accountId: "acct-456",
     });
@@ -224,26 +237,32 @@ test.describe("AnthropicService", () => {
     expect(row.duration_ms).toBeGreaterThanOrEqual(0);
   });
 
-  test("cost calculation accounts for cache discounts correctly", async () => {
+  test("records the cost OpenRouter reports", async () => {
     const { client } = createMockClient("success");
     _setClientForTesting(client);
 
-    await createMessage(makeTestParams("claude-sonnet-4-20250514"), { caller: "test-cost-math" });
+    await createMessage(makeTestParams(), { caller: "test-cost-math", provider: "openrouter" });
 
-    const row = testDb.prepare("SELECT cost_cents FROM llm_calls LIMIT 1").get() as {
+    const row = testDb.prepare("SELECT cost_cents, provider FROM llm_calls LIMIT 1").get() as {
       cost_cents: number;
+      provider: string;
     };
+    expect(row.cost_cents).toBeCloseTo(0.11, 6);
+    expect(row.provider).toBe("openrouter");
+  });
 
-    // Sonnet pricing: input=$3/M, output=$15/M, cacheRead=$0.3/M, cacheWrite=$3.75/M
-    // usage: 100 input (non-cached), 50 output, 20 cacheRead, 10 cacheWrite
-    // API input_tokens already excludes cache tokens — they're separate fields
-    // inputCost = 100 * 3.0 / 1_000_000 = 0.0003
-    // outputCost = 50 * 15.0 / 1_000_000 = 0.00075
-    // cacheReadCost = 20 * 0.3 / 1_000_000 = 0.000006
-    // cacheWriteCost = 10 * 3.75 / 1_000_000 = 0.0000375
-    // total $ = 0.0003 + 0.00075 + 0.000006 + 0.0000375 = 0.0010935
-    // total cents = 0.10935
-    expect(row.cost_cents).toBeCloseTo(0.10935, 4);
+  test("webSearch adds OpenRouter's web search server tool", async () => {
+    const { client, calls } = createMockClient("success");
+    _setClientForTesting(client);
+
+    await createMessage(makeTestParams(), {
+      caller: "test-search",
+      provider: "openrouter",
+      webSearch: true,
+    });
+
+    const tools = calls[0].params.tools as Array<{ type: string }>;
+    expect(tools.map((t) => t.type)).toEqual(["openrouter:web_search"]);
   });
 
   test("timeout via AbortController aborts the request", async () => {
@@ -265,7 +284,11 @@ test.describe("AnthropicService", () => {
     _setClientForTesting(client);
 
     await expect(
-      createMessage(makeTestParams(), { caller: "test-timeout", timeoutMs: 50 }),
+      createMessage(makeTestParams(), {
+        caller: "test-timeout",
+        provider: "openrouter",
+        timeoutMs: 50,
+      }),
     ).rejects.toThrow(/abort/i);
   });
 
@@ -274,7 +297,7 @@ test.describe("AnthropicService", () => {
     _setClientForTesting(client);
 
     await expect(
-      createMessage(makeTestParams(), { caller: "test-error-record" }),
+      createMessage(makeTestParams(), { caller: "test-error-record", provider: "openrouter" }),
     ).rejects.toThrow();
 
     const row = testDb.prepare("SELECT * FROM llm_calls LIMIT 1").get() as LlmCallRecord;
@@ -291,9 +314,9 @@ test.describe("AnthropicService", () => {
     _setClientForTesting(client);
 
     // Make a few calls
-    await createMessage(makeTestParams(), { caller: "analyzer" });
-    await createMessage(makeTestParams(), { caller: "analyzer" });
-    await createMessage(makeTestParams(), { caller: "drafter" });
+    await createMessage(makeTestParams(), { caller: "analyzer", provider: "openrouter" });
+    await createMessage(makeTestParams(), { caller: "analyzer", provider: "openrouter" });
+    await createMessage(makeTestParams(), { caller: "drafter", provider: "openrouter" });
 
     const stats = getUsageStats();
 
@@ -314,9 +337,9 @@ test.describe("AnthropicService", () => {
     const { client } = createMockClient("success");
     _setClientForTesting(client);
 
-    await createMessage(makeTestParams(), { caller: "first" });
-    await createMessage(makeTestParams(), { caller: "second" });
-    await createMessage(makeTestParams(), { caller: "third" });
+    await createMessage(makeTestParams(), { caller: "first", provider: "openrouter" });
+    await createMessage(makeTestParams(), { caller: "second", provider: "openrouter" });
+    await createMessage(makeTestParams(), { caller: "third", provider: "openrouter" });
 
     const history = getCallHistory(10);
 

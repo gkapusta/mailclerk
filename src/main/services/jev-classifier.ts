@@ -40,8 +40,19 @@ export function jevSettingsFrom(config: ClassifierConfig): JevSettings | null {
   };
 }
 
-let _client: { key: string; client: TypeSafeClient } | null = null;
-function getClient(apiKey: string): TypeSafeClient {
+/** The slice of TypeSafeClient this module uses; tests inject a fake. */
+type SystemOneClient = Pick<TypeSafeClient, "systemOne">;
+
+let _client: { key: string; client: SystemOneClient } | null = null;
+let _testClient: SystemOneClient | null = null;
+
+/** Replace the Jev client for testing. Pass null to reset. */
+export function _setJevClientForTesting(client: SystemOneClient | null): void {
+  _testClient = client;
+}
+
+function getClient(apiKey: string): SystemOneClient {
+  if (_testClient) return _testClient;
   if (_client?.key !== apiKey) {
     _client = {
       key: apiKey,

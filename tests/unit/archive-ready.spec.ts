@@ -105,7 +105,7 @@ function makeDashboardEmail(overrides: Partial<DashboardEmail> = {}): DashboardE
 }
 
 function createAnalyzerWithMock(prompt?: string): ArchiveReadyAnalyzer {
-  return new ArchiveReadyAnalyzer("claude-sonnet-4-20250514", prompt);
+  return new ArchiveReadyAnalyzer("anthropic/claude-sonnet-5", prompt, "openrouter");
 }
 
 // ---------------------------------------------------------------------------

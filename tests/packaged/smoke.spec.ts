@@ -132,39 +132,40 @@ test.describe("Packaged app smoke", () => {
     await expect(page.locator("text=Exo").first()).toBeVisible({ timeout: 30_000 });
   });
 
-  test("bundles an executable compatible OpenCode platform binary", () => {
+  // Both agent CLIs must be unpacked from the asar archive: spawn() can't
+  // exec a path inside it (see ai-runtime-env.ts).
+  test("bundles executable Claude Code and Codex binaries outside the asar", () => {
     const resourcesDir =
       process.platform === "darwin"
         ? path.resolve(path.dirname(BINARY), "../Resources")
         : path.resolve(path.dirname(BINARY), "resources");
-    const sdkCommand = process.platform === "win32" ? "opencode.exe" : "opencode";
-    const normalizedPlatform = process.platform === "win32" ? "windows" : process.platform;
-    const packageName = `opencode-${normalizedPlatform}-${process.arch}${
-      process.arch === "x64" ? "-baseline" : ""
-    }`;
-    const sdkCommandPath = path.join(
-      resourcesDir,
-      "app.asar.unpacked/node_modules",
-      packageName,
-      "bin",
-      sdkCommand,
-    );
-    const opencodeBinDir = path.dirname(sdkCommandPath);
-
-    expect(existsSync(sdkCommandPath)).toBe(true);
-    if (process.platform !== "win32") {
-      expect(statSync(sdkCommandPath).mode & 0o111).not.toBe(0);
+    const unpacked = path.join(resourcesDir, "app.asar.unpacked/node_modules");
+    const binaries = [
+      path.join(
+        unpacked,
+        `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`,
+        "claude",
+      ),
+    ];
+    if (process.platform === "darwin") {
+      const triple = process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+      binaries.push(
+        path.join(
+          unpacked,
+          `@openai/codex-darwin-${process.arch}`,
+          "vendor",
+          triple,
+          "bin",
+          "codex",
+        ),
+      );
     }
-    const version = spawnSync("opencode", ["--version"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${opencodeBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
-      },
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    expect(version.status, version.stderr || version.error?.message).toBe(0);
+    for (const binary of binaries) {
+      expect(existsSync(binary), binary).toBe(true);
+      expect(statSync(binary).mode & 0o111).not.toBe(0);
+      const version = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 });
+      expect(version.status, version.stderr || version.error?.message).toBe(0);
+    }
   });
 
   test("no main-process crash in the first 10s", async () => {
@@ -217,22 +218,7 @@ test.describe("Packaged app smoke", () => {
     expect(real).toHaveLength(0);
   });
 
-  test("shows an enabled OpenCode provider after a packaged-app restart", async () => {
-    await page.evaluate(async () => {
-      await window.api.settings.set({
-        anthropicApiKey: "packaged-smoke-placeholder",
-        opencode: { enabled: true },
-      });
-    });
-
-    await closePackagedApp(app);
-    app = await launchPackagedApp();
-    page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-
-    // Opening via the keyboard here races React's global key listener on slower
-    // packaged CI starts. This smoke is about the packaged provider surface, so
-    // wait for the renderer store and open that surface directly.
+  test("lists the Codex agent in the agent palette", async () => {
     await page.waitForFunction(
       () =>
         typeof (
@@ -265,14 +251,10 @@ test.describe("Packaged app smoke", () => {
           await page.evaluate(async () => {
             await window.api.agent.providers();
           });
-          return page.getByRole("button", { name: "OpenCode" }).count();
+          return page.getByRole("button", { name: "Codex Agent" }).count();
         },
         { timeout: 30_000 },
       )
       .toBe(1);
-
-    await expect(page.getByRole("button", { name: "OpenCode" })).toBeVisible({
-      timeout: 5_000,
-    });
   });
 });

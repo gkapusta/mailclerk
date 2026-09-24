@@ -10,7 +10,8 @@
  */
 
 import { DraftGenerator } from "../../../src/main/services/draft-generator";
-import { resolveModelId, DEFAULT_MODEL_CONFIG } from "../../../src/shared/types";
+import { DEFAULT_DRAFT_PROMPT } from "../../../src/shared/types";
+import { evalModelConfig } from "../eval-backend";
 import type { Email, AnalysisResult } from "../../../src/shared/types";
 
 interface DraftGeneratorFixtureInput {
@@ -43,7 +44,15 @@ export async function runDraftGeneratorFixture(
   // ships, not a test-only configuration. EA + sender lookup are off so
   // we isolate the draft-generation behavior; those flows have their
   // own (TODO) eval suites.
-  const generator = new DraftGenerator(resolveModelId(DEFAULT_MODEL_CONFIG.drafts));
+  const drafts = evalModelConfig("drafts");
+  const calendaring = evalModelConfig("calendaring");
+  const generator = new DraftGenerator(
+    drafts.model,
+    DEFAULT_DRAFT_PROMPT,
+    calendaring.model,
+    drafts.provider,
+    calendaring.provider,
+  );
   const response = await generator.generateDraft(input.email, input.analysis, undefined, {
     enableSenderLookup: false,
   });

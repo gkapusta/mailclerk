@@ -1,9 +1,16 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "../store";
 import type { AgentContext } from "../../shared/agent-types";
 import { trackEvent } from "../services/posthog";
 
-import type { DashboardEmail } from "../../shared/types";
+import {
+  agentRuntimeForProvider,
+  DEFAULT_FEATURE_PROVIDERS,
+  type Config,
+  type DashboardEmail,
+  type IpcResponse,
+} from "../../shared/types";
 
 /** Strip HTML tags and decode entities to get plain text for remote agents */
 function stripHtml(html: string): string {
@@ -212,13 +219,26 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
     return allActions.filter((a) => fuzzyMatch(a.label, query));
   }, [query, suggestedActions, quickActions]);
 
+  // Default agent: the runtime of the Agent Chat backend (Codex subscription →
+  // Codex agent, otherwise the Claude agent).
+  const { data: config } = useQuery({
+    queryKey: ["general-config"],
+    queryFn: async () => {
+      const result = (await window.api.settings.get()) as IpcResponse<Config>;
+      return result.success ? result.data : null;
+    },
+  });
+  const defaultAgentId = agentRuntimeForProvider(
+    config?.featureProviders?.agentChat ?? DEFAULT_FEATURE_PROVIDERS.agentChat,
+  );
+
   // When the palette opens, fetch real provider list from the backend if we don't have one yet.
-  // Also auto-select "claude" when nothing is selected.
+  // Also auto-select the default agent when nothing is selected.
   useEffect(() => {
     if (!isOpen) return;
 
     if (selectedAgentIds.length === 0) {
-      setSelectedAgentIds(["claude"]);
+      setSelectedAgentIds([defaultAgentId]);
     }
 
     if (availableProviders.length === 0) {
@@ -232,6 +252,7 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
     availableProviders.length,
     setSelectedAgentIds,
     setAvailableProviders,
+    defaultAgentId,
   ]);
 
   // Reset state when opened/closed

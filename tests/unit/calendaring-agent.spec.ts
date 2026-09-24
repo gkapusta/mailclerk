@@ -53,7 +53,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: '{"hasSchedulingContext": true, "action": "defer_to_ea", "reason": "Meeting request with availability question"}',
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail();
 
     const result = await agent.analyze(email);
@@ -67,7 +67,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: '{"hasSchedulingContext": false, "action": "none", "reason": "No scheduling context in this email"}',
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail({
       subject: "Q3 Budget Report",
       body: "Attached is the Q3 budget report for your review.",
@@ -83,7 +83,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: "This email is about scheduling a meeting but I cannot format it as JSON right now.",
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail();
 
     const result = await agent.analyze(email);
@@ -97,7 +97,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: '```json\n{"hasSchedulingContext": true, "action": "suggest_times", "reason": "Direct availability request"}\n```',
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail();
 
     const result = await agent.analyze(email);
@@ -110,7 +110,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: '{"hasSchedulingContext": false, "action": "none", "reason": "No scheduling"}',
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail();
 
     await agent.analyze(email);
@@ -127,7 +127,7 @@ test.describe("CalendaringAgent - analyze", () => {
     mockAnthropicResponse({
       text: '{"hasSchedulingContext": false, "action": "none", "reason": "No scheduling"}',
     });
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const email = makeEmail({
       from: "bob@corp.com",
       subject: "Quick sync?",
@@ -145,7 +145,7 @@ test.describe("CalendaringAgent - analyze", () => {
 
 test.describe("CalendaringAgent - generateEADeferralLanguage", () => {
   test("returns correct template substitution", () => {
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const eaConfig: EAConfig = {
       enabled: true,
       email: "assistant@company.com",
@@ -160,7 +160,7 @@ test.describe("CalendaringAgent - generateEADeferralLanguage", () => {
   });
 
   test("uses 'my assistant' when no name provided", () => {
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const eaConfig: EAConfig = {
       enabled: true,
       email: "ea@company.com",
@@ -173,7 +173,7 @@ test.describe("CalendaringAgent - generateEADeferralLanguage", () => {
   });
 
   test("returns empty string when EA disabled", () => {
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const eaConfig: EAConfig = {
       enabled: false,
       email: "assistant@company.com",
@@ -186,7 +186,7 @@ test.describe("CalendaringAgent - generateEADeferralLanguage", () => {
   });
 
   test("returns empty string when no EA email", () => {
-    const agent = new CalendaringAgent();
+    const agent = new CalendaringAgent("anthropic/claude-sonnet-5", undefined, "openrouter");
     const eaConfig: EAConfig = {
       enabled: true,
       email: "",
