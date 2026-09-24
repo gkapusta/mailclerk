@@ -294,26 +294,16 @@ export const CliToolConfigSchema = z.object({
 });
 export type CliToolConfig = z.infer<typeof CliToolConfigSchema>;
 
-// AI model tiers — user-facing names mapped to specific model IDs
+// AI model tiers — user-facing names, resolved to a concrete model per backend
 export const MODEL_TIERS = ["haiku", "sonnet", "opus"] as const;
 export const ModelTierSchema = z.enum(["haiku", "sonnet", "opus"]);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 
-// Centralized mapping from tier to model ID. Update these when new model versions ship.
-// Note: sonnet maps to 4.5 (not the legacy 4.0 default) — this is an intentional upgrade.
-// Opus uses the non-date-stamped alias because no pinned snapshot is available yet for 4.6.
-// Pin to a date-stamped ID (e.g. "claude-opus-4-6-YYYYMMDD") once Anthropic publishes one.
-export const MODEL_TIER_IDS: Record<ModelTier, string> = {
-  haiku: "claude-haiku-4-5-20251001",
-  sonnet: "claude-sonnet-4-5-20250929",
-  opus: "claude-opus-4-6",
-};
-
 // Display labels for the UI
 export const MODEL_TIER_LABELS: Record<ModelTier, string> = {
-  haiku: "Haiku (fast, lightweight)",
-  sonnet: "Sonnet (balanced)",
-  opus: "Opus (most capable)",
+  haiku: "Fast",
+  sonnet: "Balanced",
+  opus: "Most capable",
 };
 
 // Per-feature model configuration
@@ -346,75 +336,117 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   styleInference: "opus",
 };
 
-/** Resolve a model tier to its concrete model ID string. */
-export function resolveModelId(tier: ModelTier): string {
-  return MODEL_TIER_IDS[tier];
-}
-
-// LLM Provider types — supports routing features to different backends
-export const LLM_PROVIDERS = ["anthropic", "ollama-cloud"] as const;
-export const LlmProviderSchema = z.enum(["anthropic", "ollama-cloud"]);
+// AI backends. Every AI feature runs on exactly one of these.
+//  - openrouter: OpenRouter API key; Anthropic-compatible Messages API
+//  - claude-subscription: the local Claude Code login (Agent SDK, no API key)
+//  - codex-subscription: the local Codex login (Codex SDK, ChatGPT plan)
+export const LLM_PROVIDERS = ["openrouter", "claude-subscription", "codex-subscription"] as const;
+export const LlmProviderSchema = z.enum(LLM_PROVIDERS);
 export type LlmProvider = z.infer<typeof LlmProviderSchema>;
 
-// Search backends for sender lookup. "anthropic" uses Claude's built-in
-// web_search tool (search + extraction in one LLM call). "exa" hits Exa's
-// /search REST endpoint and then sends the results to the configured
-// senderLookup LLM for extraction — which means the parsing LLM can be
-// any provider (Anthropic or Ollama Cloud), unlike the bundled path.
-export const SENDER_LOOKUP_PROVIDERS = ["anthropic", "exa"] as const;
-export const SenderLookupProviderSchema = z.enum(["anthropic", "exa"]);
+export const LLM_PROVIDER_LABELS: Record<LlmProvider, string> = {
+  openrouter: "OpenRouter",
+  "claude-subscription": "Claude subscription",
+  "codex-subscription": "Codex subscription",
+};
+
+/** Base URL for both OpenRouter's Anthropic-compatible Messages API and its System One API. */
+export const OPENROUTER_BASE_URL = "https://openrouter.ai/api";
+
+// OpenRouter slugs per tier. Verified against GET /api/v1/models (2026-09).
+export const OPENROUTER_TIER_MODELS: Record<ModelTier, string> = {
+  haiku: "anthropic/claude-haiku-4.5",
+  sonnet: "anthropic/claude-sonnet-5",
+  opus: "anthropic/claude-opus-5.5",
+};
+
+// Claude Code accepts tier aliases and resolves them to the newest model the
+// subscription can use, so we don't pin ids that would go stale.
+export const CLAUDE_SUBSCRIPTION_TIER_MODELS: Record<ModelTier, string> = {
+  haiku: "haiku",
+  sonnet: "sonnet",
+  opus: "opus",
+};
+
+// Codex keeps whatever model the user's plan/config selects; tiers only vary
+// reasoning effort. The effort is encoded in the model string so the rest of
+// the app can keep treating "model" as one opaque string per feature.
+export const CODEX_TIER_EFFORT: Record<ModelTier, "low" | "medium" | "high"> = {
+  haiku: "low",
+  sonnet: "medium",
+  opus: "high",
+};
+
+/** Model string used for a Codex call. Parsed back by parseCodexModel(). */
+export function codexModelForTier(tier: ModelTier): string {
+  return `codex:${CODEX_TIER_EFFORT[tier]}`;
+}
+
+export function parseCodexModel(model: string): { effort: "low" | "medium" | "high" } {
+  const effort = model.startsWith("codex:") ? model.slice("codex:".length) : "";
+  if (effort === "low" || effort === "medium" || effort === "high") return { effort };
+  throw new Error(`Not a Codex model string: ${model}`);
+}
+
+/** Resolve the concrete model string for a tier on a given backend. */
+export function resolveModelId(
+  provider: LlmProvider,
+  tier: ModelTier,
+  openrouterOverride?: string,
+): string {
+  switch (provider) {
+    case "openrouter":
+      return openrouterOverride || OPENROUTER_TIER_MODELS[tier];
+    case "claude-subscription":
+      return CLAUDE_SUBSCRIPTION_TIER_MODELS[tier];
+    case "codex-subscription":
+      return codexModelForTier(tier);
+  }
+}
+
+/**
+ * Default backend per feature on a fresh install. Subscriptions carry the
+ * generative work (flat cost); sender lookup defaults to OpenRouter because
+ * it needs web search on every high-priority sender and a CLI spawn per
+ * lookup is slow. Analysis/archive-ready go to Jev first (see classifier)
+ * and only reach this backend when Jev is unsure.
+ */
+export const DEFAULT_FEATURE_PROVIDERS: Record<keyof ModelConfig, LlmProvider> = {
+  analysis: "openrouter",
+  drafts: "claude-subscription",
+  refinement: "claude-subscription",
+  calendaring: "claude-subscription",
+  archiveReady: "openrouter",
+  senderLookup: "openrouter",
+  agentDrafter: "claude-subscription",
+  agentChat: "claude-subscription",
+  styleInference: "claude-subscription",
+};
+
+// Search backends for sender lookup. "llm" uses the senderLookup feature's
+// backend with its native web search; "exa" hits Exa's /search endpoint and
+// then sends the results to the senderLookup LLM for extraction only.
+export const SENDER_LOOKUP_PROVIDERS = ["llm", "exa"] as const;
+export const SenderLookupProviderSchema = z.enum(SENDER_LOOKUP_PROVIDERS);
 export type SenderLookupProvider = z.infer<typeof SenderLookupProviderSchema>;
 
-/**
- * Default Ollama Cloud model when none is configured.
- *
- * glm-5.2:cloud (z.ai, 744B MoE, 1M context). Chosen after a 16-task
- * agent-sidebar benchmark against kimi-k2.7-code:cloud: GLM 5.2 was
- * consistently the faster model at parity final-answer quality (both clearly
- * beat the prior kimi-k2.6 default). Reasoning is returned in proper
- * `thinking` blocks on Ollama's Anthropic-compat endpoint (the agent path),
- * so chain-of-thought does not leak into drafts; non-agent features use the
- * native /api/chat path with think:true, which likewise keeps CoT out of
- * parsed JSON. Note: GLM emits brief inter-turn progress text in agent loops
- * (visible as status lines in the sidebar) — suppressible via the agent
- * system prompt if undesired.
- *
- * Note: cloud models may occasionally return overloaded_error during peak
- * traffic — llm-service.ts retry logic catches this via Anthropic.APIError
- * status 529 (rate_limit category) and backs off automatically.
- */
-export const DEFAULT_OLLAMA_MODEL = "glm-5.2:cloud";
+/** Jev model slug on OpenRouter. */
+export const DEFAULT_JEV_MODEL = "typesafe/jev-1.13";
 
 /**
- * Curated list of common Ollama Cloud models for the settings dropdown, so
- * users don't have to hand-type model ids. The first entry is the default
- * (glm-5.2:cloud — kept in sync with DEFAULT_OLLAMA_MODEL). This is a
- * convenience list, NOT an allowlist — new models ship on Ollama Cloud
- * regularly, so the UI also offers a "Custom…" escape hatch for any other id.
- * Ids use the ":cloud" tag to match how the app addresses Ollama Cloud models
- * (see DEFAULT_OLLAMA_MODEL); each was confirmed to resolve against
- * https://ollama.com/v1.
+ * Triage classifier. With engine "jev", every email is first asked to Jev;
+ * answers with p(yes) >= yesThreshold or <= noThreshold are final, anything
+ * in between escalates to the analysis/archiveReady LLM backend.
  */
-export const COMMON_OLLAMA_MODELS: readonly { id: string; label: string }[] = [
-  { id: "glm-5.2:cloud", label: "GLM 5.2 — z.ai (default)" },
-  { id: "minimax-m3:cloud", label: "MiniMax M3 — newest, agentic" },
-  { id: "minimax-m2.7:cloud", label: "MiniMax M2.7" },
-  { id: "kimi-k2.6:cloud", label: "Kimi K2.6 — Moonshot" },
-  { id: "kimi-k2-thinking:cloud", label: "Kimi K2 Thinking" },
-  { id: "qwen3-coder:480b-cloud", label: "Qwen3 Coder 480B" },
-  { id: "deepseek-v3.2:cloud", label: "DeepSeek V3.2" },
-] as const;
-
-export const OllamaCloudConfigSchema = z.object({
-  apiKey: z.string().default(""),
-  defaultModel: z.string().default(DEFAULT_OLLAMA_MODEL),
-  featureModels: z.record(z.string(), z.string()).optional(),
+export const ClassifierConfigSchema = z.object({
+  engine: z.enum(["jev", "llm"]).default("jev"),
+  jevModel: z.string().default(DEFAULT_JEV_MODEL),
+  yesThreshold: z.number().min(0.5).max(1).default(0.85),
+  noThreshold: z.number().min(0).max(0.5).default(0.15),
 });
+export type ClassifierConfig = z.infer<typeof ClassifierConfigSchema>;
 
-/** Default Hostler harness. Single source of truth for the zod default below,
- *  the provider's fallback, the settings-IPC deep-merge fallback, and the
- *  Extensions card — renderer-safe (same pattern as DEFAULT_OLLAMA_MODEL). */
-export const DEFAULT_HOSTLER_HARNESS = "opencode";
+export const DEFAULT_CLASSIFIER_CONFIG: ClassifierConfig = ClassifierConfigSchema.parse({});
 
 // Config schema
 export const ConfigSchema = z.object({
@@ -424,7 +456,8 @@ export const ConfigSchema = z.object({
   model: z.string().default("claude-sonnet-4-20250514"),
   modelConfig: ModelConfigSchema.optional(),
   dryRun: z.boolean().default(false),
-  anthropicApiKey: z.string().optional(),
+  // Single credential for every OpenRouter-backed feature, including Jev.
+  openrouterApiKey: z.string().optional(),
   analysisPrompt: z.string().default(DEFAULT_ANALYSIS_PROMPT),
   draftPrompt: z.string().default(DEFAULT_DRAFT_PROMPT),
   ea: EAConfigSchema.optional(),
@@ -433,10 +466,10 @@ export const ConfigSchema = z.object({
   autoDraft: AutoDraftConfigSchema.optional(),
   agentDrafterPrompt: z.string().optional(),
   enableSenderLookup: z.boolean().default(true),
-  // Search backend for sender lookup. Default "anthropic" (Claude web_search
-  // tool) preserves existing behavior; users can switch to Exa to use a
-  // dedicated search API + a configurable parsing model (which can be Ollama).
-  senderLookupProvider: SenderLookupProviderSchema.default("anthropic"),
+  // Search backend for sender lookup. "llm" lets the senderLookup feature's
+  // backend search the web itself; "exa" searches via Exa and has the LLM
+  // only extract the profile from the results.
+  senderLookupProvider: SenderLookupProviderSchema.default("llm"),
   // Exa API key. Only consulted when senderLookupProvider === "exa".
   exaApiKey: z.string().optional(),
   syncDraftsToGmail: z.boolean().default(false),
@@ -475,194 +508,41 @@ export const ConfigSchema = z.object({
   //   null       → unified "All Inboxes" view
   //   undefined  → first run; renderer falls back to primary account
   lastSelectedAccountId: z.string().nullable().optional(),
-  openclaw: z
-    .object({
-      enabled: z.boolean().default(false),
-      gatewayUrl: z.string().default(""),
-      gatewayToken: z.string().default(""),
-    })
-    .optional(),
-  // OpenCode provider settings — experimental open-source agent harness
-  // alternative to the Claude Agent SDK. Disabled by default; users opt in
-  // via Settings → AI / Agents. When enabled, the worker registers an
-  // OpenCodeAgentProvider that spawns the local `opencode` binary on first run.
-  opencode: z
-    .object({
-      enabled: z.boolean().default(false),
-      // Optional override; empty = use whatever the framework's Ollama or
-      // Anthropic resolution produces. Stored as "provider/model" or just the
-      // model name — see OpenCodeAgentProvider.resolveModel().
-      model: z.string().optional(),
-    })
-    .optional(),
-  // Hostler provider settings — hosted cloud agent backend (hostler.dev).
-  // The agent harness runs in a Hostler sandbox; tool calls still execute
-  // locally in the app via Hostler's client-tools loop. Disabled by default;
-  // users opt in via Settings → Extensions with a Hostler API key.
-  hostler: z
-    .object({
-      enabled: z.boolean().default(false),
-      apiKey: z.string().default(""),
-      // Which agent harness runs in the sandbox. Hostler hosts "pi",
-      // "opencode", and "codex" (July 2026); kept free-text so new harnesses
-      // work without an app update — unknown ones fail fast with a 400 that
-      // lists the supported set.
-      harness: z.string().default(DEFAULT_HOSTLER_HARNESS),
-      // "provider/model" (e.g. "openai/kimi-k3") or a bare model id, which
-      // pairs with "anthropic". Blank uses Kimi K3 through Hostler's
-      // OpenAI-compatible broker route.
-      model: z.string().optional(),
-      // Dev/test escape hatch (e.g. scripts/mock-hostler-server.mjs); no UI,
-      // and the settings IPC only accepts loopback values (see settings.ipc).
-      // Every request carries the Bearer API key and tool results carry email
-      // content, so anything non-loopback must at least be https.
-      baseUrl: z
-        .string()
-        .refine(
-          (value) => {
-            if (value === "") return true;
-            try {
-              const url = new URL(value);
-              return (
-                url.protocol === "https:" ||
-                url.hostname === "127.0.0.1" ||
-                url.hostname === "localhost" ||
-                url.hostname === "[::1]"
-              );
-            } catch {
-              return false;
-            }
-          },
-          { message: "hostler.baseUrl must be a valid https:// URL (or a local loopback URL)" },
-        )
-        .optional(),
-    })
-    .optional(),
-  // Which agent provider runs background auto-draft tasks — the agent that
-  // fires on every new email needing a reply, plus the "Regenerate draft"
-  // rerun path. "claude" (default), "opencode", or "hostler" today; kept
-  // free-text so future providers work without a schema change. Resolution
-  // (including fallback when the chosen provider is disabled) happens in
-  // resolveBackgroundAgentProviderId below.
-  backgroundAgentProvider: z.string().optional(),
-  ollamaCloud: OllamaCloudConfigSchema.optional(),
   featureProviders: z.record(z.string(), LlmProviderSchema).optional(),
+  // Per-feature OpenRouter model slug overriding the tier default (e.g.
+  // "google/gemini-3.5-flash"). Only consulted when the feature runs on
+  // OpenRouter — subscription backends pick models by tier.
+  featureModels: z.record(z.string(), z.string()).optional(),
+  classifier: ClassifierConfigSchema.optional(),
   configVersion: z.number().optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 
 /**
- * Resolve the Ollama Cloud config the agent framework should use, or `undefined`
- * if Ollama isn't configured for the agent. Two independent conditions must hold:
- *  1. The user has actually configured an Ollama API key.
- *  2. featureProviders.agentChat === "ollama-cloud" (per-feature opt-in — having
- *     a key alone isn't enough, the user may want agent on Anthropic while routing
- *     other features to Ollama).
- *
- * Both `agent-coordinator.spawnWorker` (initial config at boot) and
- * `settings:set` (config changes at runtime) call this so the rules stay in sync.
+ * The agent runtime a backend runs on: OpenRouter and the Claude subscription
+ * both drive the Claude Agent SDK (differing only in env), Codex has its own.
  */
-export function resolveAgentOllamaConfig(
-  cfg: Pick<Config, "ollamaCloud" | "featureProviders">,
-): { enabled: true; apiKey: string; model: string } | undefined {
-  const oc = cfg.ollamaCloud;
-  // The agent worker is a single shared subprocess pointed at one URL via env
-  // vars at spawn time. Both agentChat (sidebar chat) and agentDrafter (auto-
-  // draft background tasks) flow through it. We can't satisfy two different
-  // destinations simultaneously, so require BOTH features to opt into Ollama
-  // before routing the worker there. Mismatched configs default to Anthropic
-  // — better than silently sending Claude model names to ollama.com (404) or
-  // Ollama model names to api.anthropic.com (invalid_model).
-  const agentChatProvider = cfg.featureProviders?.agentChat ?? "anthropic";
-  const agentDrafterProvider = cfg.featureProviders?.agentDrafter ?? "anthropic";
-  const bothOllama =
-    agentChatProvider === "ollama-cloud" && agentDrafterProvider === "ollama-cloud";
-  if (!oc?.apiKey || !bothOllama) return undefined;
-  return {
-    enabled: true,
-    apiKey: oc.apiKey,
-    // Use agentDrafter's per-feature model since the coordinator's `model` field
-    // is also derived from agentDrafter — keeps the env-var remap and the
-    // explicit query() model param in sync.
-    model: oc.featureModels?.agentDrafter ?? oc.defaultModel ?? DEFAULT_OLLAMA_MODEL,
-  };
+export type AgentRuntimeId = "claude" | "codex";
+
+export function agentRuntimeForProvider(provider: LlmProvider): AgentRuntimeId {
+  return provider === "codex-subscription" ? "codex" : "claude";
 }
 
-/** Provider id used for background auto-drafts when nothing else is configured. */
-export const DEFAULT_BACKGROUND_AGENT_PROVIDER = "claude";
-
-/**
- * Resolve which agent provider runs background auto-draft tasks (the agent
- * that fires on every new email needing a reply, and the "Regenerate draft"
- * rerun path).
- *
- * Falls back to "claude" when the configured provider's config-level gates
- * aren't met — mirroring each provider's isAvailable() check, which runs in
- * the agent worker where the main process can't call it. Without the
- * fallback, disabling e.g. Hostler while it's selected would make every
- * background draft fail until the user also updated this setting.
- *
- * Unknown provider ids (e.g. an installed provider) pass through unchanged:
- * we can't know their config gates here, and the orchestrator fails
- * explicitly for unregistered ids.
- */
-export function resolveBackgroundAgentProviderId(
-  cfg: Pick<Config, "backgroundAgentProvider" | "opencode" | "hostler" | "openclaw">,
-): string {
-  // `||` (not `??`) so an empty string in a hand-edited config counts as
-  // unset instead of reaching the orchestrator as an unknown provider id.
-  const requested = cfg.backgroundAgentProvider || DEFAULT_BACKGROUND_AGENT_PROVIDER;
-  if (requested === "opencode" && !cfg.opencode?.enabled) {
-    return DEFAULT_BACKGROUND_AGENT_PROVIDER;
-  }
-  if (requested === "hostler" && !(cfg.hostler?.enabled && cfg.hostler.apiKey)) {
-    return DEFAULT_BACKGROUND_AGENT_PROVIDER;
-  }
-  if (requested === "openclaw-agent" && !(cfg.openclaw?.enabled && cfg.openclaw.gatewayUrl)) {
-    return DEFAULT_BACKGROUND_AGENT_PROVIDER;
-  }
-  return requested;
+/** Backend + model one agent run uses. */
+export interface AgentRoute {
+  provider: LlmProvider;
+  model: string;
 }
 
-/** Agent runtimes selectable for background drafts besides the built-in Claude agent. */
-export const EXTERNAL_AGENT_RUNTIMES = ["opencode", "hostler"] as const;
+/** A route per agent runtime; each provider reads its own entry. */
+export type AgentRoutes = Record<AgentRuntimeId, AgentRoute>;
 
-/**
- * Whether selecting `id` as the background agent provider would actually take
- * effect, derived from the same resolver that routes background drafts — so
- * UI enablement can't drift from runtime fallback behavior.
- */
-export function isAgentRuntimeAvailable(
-  id: string,
-  cfg: Pick<Config, "opencode" | "hostler" | "openclaw">,
-): boolean {
-  return resolveBackgroundAgentProviderId({ ...cfg, backgroundAgentProvider: id }) === id;
-}
-
-/**
- * Interpret a selection from the Agent Drafter provider dropdown, which mixes
- * agent runtimes (EXTERNAL_AGENT_RUNTIMES) with LLM providers for the built-in
- * Claude runtime (LLM_PROVIDERS). Picking a runtime routes background drafts
- * there and leaves the Claude-runtime model choice untouched; picking an LLM
- * provider returns the runtime to the built-in Claude agent and selects its
- * model source. Returns null for values that are neither, so unknown option
- * values are an explicit no-op rather than a silent misroute.
- */
-export function applyAgentDrafterSelection(
-  selected: string,
-): { backgroundAgentProvider: string; agentDrafterProvider?: LlmProvider } | null {
-  if ((EXTERNAL_AGENT_RUNTIMES as readonly string[]).includes(selected)) {
-    return { backgroundAgentProvider: selected };
-  }
-  const llmParse = LlmProviderSchema.safeParse(selected);
-  if (llmParse.success) {
-    return {
-      backgroundAgentProvider: DEFAULT_BACKGROUND_AGENT_PROVIDER,
-      agentDrafterProvider: llmParse.data,
-    };
-  }
-  return null;
+/** Login / key state of each backend, shown in Settings → AI. */
+export interface AiBackendStatus {
+  openrouter: { configured: boolean };
+  claude: { loggedIn: boolean; detail: string };
+  codex: { loggedIn: boolean; detail: string };
 }
 
 // Dashboard-specific types

@@ -1,6 +1,7 @@
 import { ipcMain, nativeTheme, BrowserWindow, shell, dialog } from "electron";
 import Store from "electron-store";
 import {
+  type AgentRoutes,
   type Config,
   type EAConfig,
   type IpcResponse,
@@ -9,28 +10,24 @@ import {
   type ModelTier,
   type LlmProvider,
   type SenderLookupProvider,
+  type ClassifierConfig,
   DEFAULT_ANALYSIS_PROMPT,
   DEFAULT_DRAFT_PROMPT,
   DEFAULT_ARCHIVE_READY_PROMPT,
   DEFAULT_STYLE_PROMPT,
   DEFAULT_AGENT_DRAFTER_PROMPT,
   DEFAULT_MODEL_CONFIG,
-  MODEL_TIER_IDS,
+  DEFAULT_FEATURE_PROVIDERS,
+  DEFAULT_CLASSIFIER_CONFIG,
+  LlmProviderSchema,
+  agentRuntimeForProvider,
+  codexModelForTier,
   resolveModelId,
-  resolveAgentOllamaConfig,
-  resolveBackgroundAgentProviderId,
-  DEFAULT_BACKGROUND_AGENT_PROVIDER,
-  DEFAULT_OLLAMA_MODEL,
-  DEFAULT_HOSTLER_HARNESS,
 } from "../../shared/types";
 import { resetAnalyzer } from "./analysis.ipc";
 import { resetArchiveReadyAnalyzer } from "./archive-ready.ipc";
-import {
-  resetClient,
-  setOllamaConfig,
-  getUsageStats,
-  getCallHistory,
-} from "../services/llm-service";
+import { setOpenRouterApiKey, getUsageStats, getCallHistory } from "../services/llm-service";
+import { getAiBackendStatus, validateOpenRouterKey } from "../services/ai-backend-status";
 import { prefetchService } from "../services/prefetch-service";
 import { agentCoordinator } from "../agents/agent-coordinator";
 import {
@@ -49,18 +46,6 @@ import { createLogger } from "../services/logger";
 
 const log = createLogger("settings-ipc");
 
-/** True only for URLs whose host is the local machine — the one baseUrl
- *  class safe to accept over the renderer-reachable settings IPC. */
-function isLoopbackUrl(value: string | undefined): boolean {
-  if (!value) return false;
-  try {
-    const url = new URL(value);
-    return url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-  } catch {
-    return false;
-  }
-}
-
 let _store: Store<{ config: Config }> | null = null;
 function getStore(): Store<{ config: Config }> {
   if (!_store) {
@@ -71,13 +56,13 @@ function getStore(): Store<{ config: Config }> {
       defaults: {
         config: {
           maxEmails: 50,
-          model: "claude-sonnet-4-20250514",
+          model: "",
           modelConfig: DEFAULT_MODEL_CONFIG,
           dryRun: false,
           analysisPrompt: DEFAULT_ANALYSIS_PROMPT,
           draftPrompt: DEFAULT_DRAFT_PROMPT,
           enableSenderLookup: true,
-          senderLookupProvider: "anthropic" as const,
+          senderLookupProvider: "llm" as const,
           syncDraftsToGmail: false,
           theme: "system" as const,
           inboxDensity: "compact" as const,
@@ -94,7 +79,7 @@ function getStore(): Store<{ config: Config }> {
           // Keep in sync with the latest migration version in getConfig() so a
           // fresh install starts current and doesn't trigger a no-op migration
           // write on first load.
-          configVersion: 3,
+          configVersion: 4,
         },
       },
     });
@@ -137,37 +122,37 @@ export function getConfig(): Config {
     getStore().set("config", config);
   }
 
-  // One-time migration: if user had a custom legacy `model` but no `modelConfig`,
-  // map it to a per-feature config so the previous choice isn't silently dropped.
-  if (!config.modelConfig && config.model && config.model !== "claude-sonnet-4-20250514") {
-    const legacyTier =
-      (Object.entries(MODEL_TIER_IDS) as [ModelTier, string][]).find(
-        ([, id]) => id === config.model,
-      )?.[0] ?? "sonnet";
-    const migrated: ModelConfig = { ...DEFAULT_MODEL_CONFIG };
-    for (const key of Object.keys(migrated) as (keyof ModelConfig)[]) {
-      // Only migrate features that previously used config.model.
-      // senderLookup was hardcoded to haiku; agentDrafter was hardcoded to sonnet 4.5;
-      // agentChat is new (default opus).
-      if (key === "senderLookup" || key === "agentDrafter" || key === "agentChat") continue;
-      migrated[key] = legacyTier;
+  // v4 migration: this fork replaced Anthropic API / Ollama / Hostler /
+  // OpenCode / OpenClaw with OpenRouter + Claude/Codex subscriptions. Drop the
+  // removed keys and any feature routed to a backend that no longer exists
+  // (those features fall back to DEFAULT_FEATURE_PROVIDERS).
+  if ((config.configVersion ?? 0) < 4) {
+    const legacy: Record<string, unknown> = { ...config };
+    for (const key of [
+      "anthropicApiKey",
+      "ollamaCloud",
+      "opencode",
+      "hostler",
+      "openclaw",
+      "backgroundAgentProvider",
+    ]) {
+      delete legacy[key];
     }
-    config.modelConfig = migrated;
-    getStore().set("config", config);
-  }
-
-  // v3 migration: GLM 5.2 replaced kimi-k2.6 as the default Ollama model. Existing
-  // installs persisted ollamaCloud.defaultModel under the old constant (SetupWizard
-  // and ExtensionsTab write DEFAULT_OLLAMA_MODEL on save), so the stored value would
-  // otherwise pin them to kimi-k2.6 forever — making the new default a no-op for
-  // anyone who already enabled Ollama. Flip the old default to the new one; leave any
-  // other (explicitly chosen) model untouched.
-  if ((config.configVersion ?? 0) < 3) {
-    if (config.ollamaCloud?.defaultModel === "kimi-k2.6:cloud") {
-      config.ollamaCloud = { ...config.ollamaCloud, defaultModel: DEFAULT_OLLAMA_MODEL };
+    const featureProviders: Record<string, LlmProvider> = {};
+    for (const [feature, provider] of Object.entries(config.featureProviders ?? {})) {
+      const parsed = LlmProviderSchema.safeParse(provider);
+      if (parsed.success) featureProviders[feature] = parsed.data;
     }
-    config.configVersion = 3;
-    getStore().set("config", config);
+    const senderLookupProvider: SenderLookupProvider =
+      config.senderLookupProvider === "exa" ? "exa" : "llm";
+    const migrated: Config = {
+      ...(legacy as Config),
+      featureProviders,
+      senderLookupProvider,
+      configVersion: 4,
+    };
+    getStore().set("config", migrated);
+    return migrated;
   }
 
   return config;
@@ -179,160 +164,89 @@ export function getModelConfig(): ModelConfig {
   return { ...DEFAULT_MODEL_CONFIG, ...config.modelConfig };
 }
 
-/** Resolve the concrete model ID for a given feature. */
-export function getModelIdForFeature(feature: keyof ModelConfig): string {
-  const mc = getModelConfig();
-  return resolveModelId(mc[feature]);
+/** Backend a feature runs on: the user's choice, else the fresh-install default. */
+export function getFeatureProvider(feature: keyof ModelConfig): LlmProvider {
+  return getConfig().featureProviders?.[feature] ?? DEFAULT_FEATURE_PROVIDERS[feature];
 }
 
 /**
- * Resolve which search backend sender lookup should use, plus the Exa key,
- * plus whether an Anthropic API key is configured. The Anthropic flag lets
- * the extension know whether the Anthropic web_search fallback is even an
- * option — relevant on the Ollama+Exa-only path where there's no Anthropic
- * key at all, and silently falling back would just produce an AuthError.
+ * Resolve backend + concrete model for a feature. `tier` lets a caller pick a
+ * different size on the same backend (e.g. the learners use a smaller model
+ * than the feature they learn for); the per-feature OpenRouter override only
+ * applies to the feature's own tier.
  */
-export function getSenderLookupConfig(): {
-  provider: SenderLookupProvider;
-  exaApiKey: string;
-  anthropicConfigured: boolean;
-} {
-  const config = getConfig();
+export function getFeatureModelConfig(
+  feature: keyof ModelConfig,
+  tier?: ModelTier,
+): { provider: LlmProvider; model: string } {
+  const provider = getFeatureProvider(feature);
+  const override = tier ? undefined : getConfig().featureModels?.[feature];
+  return { provider, model: resolveModelId(provider, tier ?? getModelConfig()[feature], override) };
+}
+
+/**
+ * Routes for an agent feature, one per agent runtime. The Claude runtime runs
+ * on OpenRouter when that's the feature's backend and on the Claude
+ * subscription otherwise (including when the feature is set to Codex but the
+ * user explicitly picks the Claude agent). Codex always uses the subscription.
+ */
+export function getAgentRoutes(feature: "agentChat" | "agentDrafter"): AgentRoutes {
+  const provider = getFeatureProvider(feature);
+  const tier = getModelConfig()[feature];
+  const claudeProvider: LlmProvider =
+    provider === "openrouter" ? "openrouter" : "claude-subscription";
   return {
-    provider: config.senderLookupProvider ?? "anthropic",
-    exaApiKey: config.exaApiKey ?? "",
-    // process.env fallback covers dev (.env) and packaged builds where the
-    // SDK reads ANTHROPIC_API_KEY directly. Same lookup the LLM service uses.
-    anthropicConfigured: Boolean(config.anthropicApiKey || process.env.ANTHROPIC_API_KEY),
+    claude: {
+      provider: claudeProvider,
+      model: resolveModelId(
+        claudeProvider,
+        tier,
+        claudeProvider === "openrouter" ? getConfig().featureModels?.[feature] : undefined,
+      ),
+    },
+    codex: { provider: "codex-subscription", model: codexModelForTier(tier) },
   };
 }
 
-/** Resolve provider + model for a feature, supporting Ollama Cloud routing. */
-export function getFeatureModelConfig(feature: keyof ModelConfig): {
-  provider: LlmProvider;
-  model: string;
-} {
-  const config = getConfig();
-  const provider = (config.featureProviders?.[feature] ?? "anthropic") as LlmProvider;
-  if (provider === "ollama-cloud") {
-    const model =
-      config.ollamaCloud?.featureModels?.[feature] ??
-      config.ollamaCloud?.defaultModel ??
-      DEFAULT_OLLAMA_MODEL;
-    return { provider, model };
-  }
-  const mc = getModelConfig();
-  return { provider: "anthropic", model: resolveModelId(mc[feature]) };
+export function getClassifierConfig(): ClassifierConfig {
+  return { ...DEFAULT_CLASSIFIER_CONFIG, ...getConfig().classifier };
 }
 
-/**
- * Which agent provider background auto-drafts should launch right now.
- *
- * Wraps the pure resolveBackgroundAgentProviderId with the one gate it can't
- * express: OpenCode also needs an LLM credential (its isAvailable() requires
- * Ollama or Anthropic), and the Anthropic key may come from process.env,
- * which the renderer-safe resolver can't read. Without this, enabling
- * OpenCode with no credentials would fail every background draft — and each
- * failed email is skipped for the rest of the session.
- *
- * The bundled opencode binary is deliberately not checked here: it ships
- * with the app, so its absence is a broken install that should fail loudly
- * in the provider, not silently fall back.
- */
-export function getBackgroundAgentProviderId(): string {
+export function getSenderLookupConfig(): {
+  provider: SenderLookupProvider;
+  exaApiKey: string;
+} {
   const config = getConfig();
-  const resolved = resolveBackgroundAgentProviderId(config);
-  if (resolved === "opencode") {
-    const hasAnthropic = Boolean(config.anthropicApiKey || process.env.ANTHROPIC_API_KEY);
-    const hasOllama = Boolean(config.ollamaCloud?.apiKey);
-    if (!hasAnthropic && !hasOllama) return DEFAULT_BACKGROUND_AGENT_PROVIDER;
-  }
-  return resolved;
+  return {
+    provider: config.senderLookupProvider ?? "llm",
+    exaApiKey: config.exaApiKey ?? "",
+  };
+}
+
+/** Agent runtime ("claude" | "codex") that background auto-drafts launch on. */
+export function getBackgroundAgentProviderId(): string {
+  return agentRuntimeForProvider(getFeatureProvider("agentDrafter"));
 }
 
 export function registerSettingsIpc(): void {
-  // Validate an Anthropic API key with a minimal API call
   ipcMain.handle(
-    "settings:validate-api-key",
+    "settings:validate-openrouter-key",
     async (_, { apiKey }: { apiKey: string }): Promise<IpcResponse<void>> => {
-      try {
-        const Anthropic = (await import("@anthropic-ai/sdk")).default;
-
-        // Resolve model with fallback so config errors don't block validation
-        let model: string;
-        try {
-          model = getModelIdForFeature("senderLookup");
-        } catch {
-          model = "claude-haiku-4-5-20251001";
-        }
-
-        const client = new Anthropic({ apiKey, timeout: 10_000 });
-        await client.messages.create({
-          model,
-          max_tokens: 1,
-          messages: [{ role: "user", content: "hi" }],
-        });
-        return { success: true, data: undefined };
-      } catch (error) {
-        // Need Anthropic class for instanceof checks — safe to re-import (module cache)
-        const Anthropic = (await import("@anthropic-ai/sdk")).default;
-        if (error instanceof Anthropic.AuthenticationError) {
-          return { success: false, error: "Invalid API key. Please check and try again." };
-        }
-        // Rate limiting, overload (529), and permission denied (403) all happen after
-        // auth succeeds — the key is valid even if this specific request was rejected
-        if (
-          error instanceof Anthropic.RateLimitError ||
-          error instanceof Anthropic.PermissionDeniedError ||
-          (error instanceof Anthropic.APIError && error.status === 529)
-        ) {
-          return { success: true, data: undefined };
-        }
-        const msg = error instanceof Error ? error.message : "Unknown error";
-        return { success: false, error: `API key validation failed: ${msg}` };
-      }
+      const error = await validateOpenRouterKey(apiKey);
+      return error ? { success: false, error } : { success: true, data: undefined };
     },
   );
 
-  // Validate an Ollama Cloud API key by listing models
   ipcMain.handle(
-    "settings:validate-ollama-key",
-    async (_, { apiKey }: { apiKey: string }): Promise<IpcResponse<void>> => {
+    "settings:ai-backend-status",
+    async (): Promise<IpcResponse<Awaited<ReturnType<typeof getAiBackendStatus>>>> => {
       try {
-        const Anthropic = (await import("@anthropic-ai/sdk")).default;
-        const client = new Anthropic({
-          baseURL: "https://ollama.com",
-          authToken: apiKey,
-          // apiKey: null prevents the SDK from leaking process.env.ANTHROPIC_API_KEY
-          // to ollama.com (the SDK reads it as a default fallback for X-Api-Key
-          // alongside our Bearer authToken — credential leak for users with both keys).
-          apiKey: null,
-          timeout: 10_000,
-        });
-        // Validate by making a real messages.create call. The default Ollama
-        // model emits thinking blocks before text, so max_tokens needs to be
-        // high enough that Ollama doesn't reject the request and the user's
-        // key gets a fair test. 4096 mirrors the floor adjustParamsForOllama
-        // uses for runtime calls.
-        await client.messages.create({
-          model: DEFAULT_OLLAMA_MODEL,
-          max_tokens: 4096,
-          messages: [{ role: "user", content: "hi" }],
-        });
-        return { success: true, data: undefined };
+        return { success: true, data: await getAiBackendStatus(getConfig().openrouterApiKey) };
       } catch (error) {
-        const Anthropic = (await import("@anthropic-ai/sdk")).default;
-        if (error instanceof Anthropic.AuthenticationError) {
-          return { success: false, error: "Invalid API key. Please check and try again." };
-        }
-        if (
-          error instanceof Anthropic.RateLimitError ||
-          error instanceof Anthropic.PermissionDeniedError
-        ) {
-          return { success: true, data: undefined };
-        }
-        const msg = error instanceof Error ? error.message : "Unknown error";
-        return { success: false, error: `Ollama Cloud validation failed: ${msg}` };
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Unknown error",
+        };
       }
     },
   );
@@ -353,71 +267,7 @@ export function registerSettingsIpc(): void {
   ipcMain.handle("settings:set", async (_, config: Partial<Config>): Promise<IpcResponse<void>> => {
     try {
       const currentConfig = getConfig();
-      // Shallow-merge most fields. Deep-merge ollamaCloud so partial updates from
-      // different UIs don't clobber each other — ExtensionsTab writes
-      // { apiKey, defaultModel } while the General tab writes { featureModels }.
-      // With a shallow merge, whichever caller wrote second would overwrite the other
-      // (Devin caught this: SettingsPanel reads stale react-query data and stomps the key).
-      let newConfig: Config = { ...currentConfig, ...config };
-      if ("ollamaCloud" in config) {
-        const incoming = config.ollamaCloud;
-        const existing = currentConfig.ollamaCloud;
-        if (incoming === undefined) {
-          // Caller wants to clear it
-          newConfig = { ...newConfig, ollamaCloud: undefined };
-        } else {
-          newConfig = {
-            ...newConfig,
-            ollamaCloud: {
-              apiKey: incoming.apiKey ?? existing?.apiKey ?? "",
-              defaultModel: incoming.defaultModel ?? existing?.defaultModel ?? DEFAULT_OLLAMA_MODEL,
-              featureModels: incoming.featureModels ?? existing?.featureModels,
-            },
-          };
-        }
-      }
-      // backgroundAgentProvider routes every background auto-draft to an
-      // agent provider. IPC payloads are compile-time-typed only, so guard
-      // the type here — a persisted non-string would wedge every future
-      // auto-draft on "Unknown provider".
-      if (
-        "backgroundAgentProvider" in config &&
-        typeof config.backgroundAgentProvider !== "string"
-      ) {
-        newConfig = {
-          ...newConfig,
-          backgroundAgentProvider: currentConfig.backgroundAgentProvider,
-        };
-      }
-      // Deep-merge hostler for the same reason as ollamaCloud: the Extensions
-      // card never sends baseUrl (a dev/test escape hatch), so a shallow
-      // merge would silently erase it on every UI save.
-      if ("hostler" in config) {
-        const incoming = config.hostler;
-        const existing = currentConfig.hostler;
-        // baseUrl redirects the Bearer API key AND every tool result (email
-        // content) to a different control plane, so it must not be settable
-        // from the renderer (untrusted email HTML renders there — a
-        // compromised renderer could silently point the provider at an
-        // attacker host). Accept it over IPC only for loopback targets (the
-        // mock-server dev flow); anything else keeps the stored value.
-        const incomingBaseUrl =
-          incoming?.baseUrl === "" || isLoopbackUrl(incoming?.baseUrl)
-            ? incoming?.baseUrl
-            : existing?.baseUrl;
-        newConfig = {
-          ...newConfig,
-          hostler: incoming
-            ? {
-                enabled: incoming.enabled,
-                apiKey: incoming.apiKey ?? existing?.apiKey ?? "",
-                harness: incoming.harness ?? existing?.harness ?? DEFAULT_HOSTLER_HARNESS,
-                model: incoming.model ?? existing?.model,
-                baseUrl: incomingBaseUrl,
-              }
-            : undefined,
-        };
-      }
+      const newConfig: Config = { ...currentConfig, ...config };
       getStore().set("config", newConfig);
 
       // If githubToken changed, propagate to auto-updater immediately
@@ -434,17 +284,9 @@ export function registerSettingsIpc(): void {
         autoUpdateService.setAllowPrerelease(!!newConfig.allowPrereleaseUpdates);
       }
 
-      // If anthropicApiKey changed, propagate to process.env (for Anthropic SDK)
-      // and to the agent worker (for Claude Agent SDK)
-      if ("anthropicApiKey" in config) {
-        if (newConfig.anthropicApiKey) {
-          process.env.ANTHROPIC_API_KEY = newConfig.anthropicApiKey;
-        } else {
-          delete process.env.ANTHROPIC_API_KEY;
-        }
-        agentCoordinator.updateConfig({
-          anthropicApiKey: newConfig.anthropicApiKey || undefined,
-        });
+      if ("openrouterApiKey" in config) {
+        setOpenRouterApiKey(newConfig.openrouterApiKey);
+        agentCoordinator.updateConfig({ openrouterApiKey: newConfig.openrouterApiKey || undefined });
       }
 
       // Propagate agent browser config changes
@@ -475,80 +317,10 @@ export function registerSettingsIpc(): void {
         });
       }
 
-      // Propagate OpenClaw config to agent providers.
-      // Each provider's updateConfig() picks out what it needs from the partial config.
-      if ("openclaw" in config) {
-        agentCoordinator.updateConfig({
-          providers: {
-            "openclaw-agent": {
-              enabled: newConfig.openclaw?.enabled ?? false,
-              gatewayUrl: newConfig.openclaw?.gatewayUrl ?? "",
-              gatewayToken: newConfig.openclaw?.gatewayToken ?? "",
-            },
-          },
-        });
-      }
-
-      // Propagate OpenCode config to the agent framework.
-      // The provider's updateConfig() will close the existing opencode server
-      // so the next run picks up new model / enable state.
-      if ("opencode" in config) {
-        agentCoordinator.updateConfig({
-          opencode: {
-            enabled: newConfig.opencode?.enabled ?? false,
-            model: newConfig.opencode?.model,
-          },
-        });
-      }
-
-      // Propagate Hostler config to the agent framework. The provider's
-      // updateConfig() drops its cached client / agent sync and, on disable,
-      // terminates any warm cloud sessions so they stop billing.
-      if ("hostler" in config) {
-        agentCoordinator.updateConfig({
-          hostler: {
-            enabled: newConfig.hostler?.enabled ?? false,
-            apiKey: newConfig.hostler?.apiKey || undefined,
-            harness: newConfig.hostler?.harness,
-            model: newConfig.hostler?.model,
-            baseUrl: newConfig.hostler?.baseUrl,
-          },
-        });
-      }
-
-      // Propagate Ollama Cloud config to LLM service whenever the apiKey/defaultModel
-      // changes (used by non-agent createMessage routing).
-      if ("ollamaCloud" in config) {
-        const oc = newConfig.ollamaCloud;
-        setOllamaConfig(oc?.apiKey ?? "");
-      }
-
-      // Propagate Ollama Cloud config to the agent framework when EITHER ollamaCloud
-      // or featureProviders changes. resolveAgentOllamaConfig encapsulates the rule
-      // (must have an apiKey AND agentChat must be explicitly routed to ollama-cloud).
-      if ("ollamaCloud" in config || "featureProviders" in config) {
-        agentCoordinator.updateConfig({
-          ollamaCloud: resolveAgentOllamaConfig(newConfig),
-        });
-      }
-
-      // Propagate model config changes to the agent worker.
-      // Only agentDrafter needs propagation here — it's the worker's default model for
-      // auto-draft tasks that don't pass a per-task override. The agentChat model is
-      // resolved fresh per-invocation in agent.ipc.ts via getModelIdForFeature("agentChat").
-      // When Ollama is the agent destination (both agent features opted in via
-      // resolveAgentOllamaConfig), use the Ollama model rather than the per-feature
-      // Anthropic-tier resolver, otherwise the env-var-remapped destination and the
-      // model param in query() can disagree (Anthropic model name → ollama.com → 404).
-      if ("modelConfig" in config || "featureProviders" in config || "ollamaCloud" in config) {
-        const ollamaConfig = resolveAgentOllamaConfig(newConfig);
-        agentCoordinator.updateConfig({
-          // When ollamaConfig is undefined the worker is on Anthropic — must use
-          // an Anthropic model name (getModelIdForFeature, which ignores
-          // featureProviders) rather than getFeatureModelConfig which could
-          // return an Ollama model name if agentDrafter is solo-set to ollama.
-          model: ollamaConfig?.model ?? getModelIdForFeature("agentDrafter"),
-        });
+      // Background drafts run with the worker's default routes (agentDrafter);
+      // interactive runs resolve agentChat routes per invocation in agent.ipc.
+      if ("modelConfig" in config || "featureProviders" in config || "featureModels" in config) {
+        agentCoordinator.updateConfig({ routes: getAgentRoutes("agentDrafter") });
       }
 
       // Append any new extra PATH directories so they take effect without restart
@@ -562,16 +334,14 @@ export function registerSettingsIpc(): void {
         }
       }
 
-      // Reset cached analyzer/service instances when model config, API keys, provider
-      // routing, or Ollama config changes. These services capture { provider, model } at
-      // construction time, so any of these changes can leave them holding stale values.
+      // Reset cached analyzer/service instances when model or backend routing
+      // changes. These services capture { provider, model } at construction time.
       if (
         "modelConfig" in config ||
-        "anthropicApiKey" in config ||
-        "ollamaCloud" in config ||
-        "featureProviders" in config
+        "featureProviders" in config ||
+        "featureModels" in config ||
+        "classifier" in config
       ) {
-        resetClient();
         resetAnalyzer();
         resetArchiveReadyAnalyzer();
         prefetchService.reset();
@@ -977,49 +747,6 @@ export function registerSettingsIpc(): void {
       }
     },
   );
-
-  // Test OpenClaw connection by running `openclaw health`
-  ipcMain.handle("settings:test-openclaw-connection", async (): Promise<IpcResponse<void>> => {
-    const { execFile } = await import("node:child_process");
-    const appConfig = getConfig();
-    const env: Record<string, string> = { ...process.env, NO_COLOR: "1" } as Record<string, string>;
-    if (appConfig.openclaw?.gatewayUrl) {
-      env.OPENCLAW_GATEWAY_URL = appConfig.openclaw.gatewayUrl;
-    }
-    if (appConfig.openclaw?.gatewayToken) {
-      env.OPENCLAW_GATEWAY_TOKEN = appConfig.openclaw.gatewayToken;
-    }
-    return new Promise((resolve) => {
-      execFile("openclaw", ["health"], { timeout: 10_000, env }, (error, stdout, stderr) => {
-        if (error) {
-          // execFile sets error.code to "ENOENT" when the binary isn't found
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-            resolve({
-              success: false,
-              error: "OpenClaw CLI not found — install with `npm install -g openclaw`",
-            });
-            return;
-          }
-          const combined = (stderr || "") + (stdout || "");
-          if (combined.includes("ECONNREFUSED") || combined.includes("not reachable")) {
-            resolve({
-              success: false,
-              error: "OpenClaw gateway not running — start it with `openclaw gateway run`",
-            });
-            return;
-          }
-          resolve({ success: false, error: error.message });
-          return;
-        }
-        // `openclaw health` outputs "Agents:" when the gateway is healthy
-        if (stdout.includes("Agents:")) {
-          resolve({ success: true, data: undefined });
-        } else {
-          resolve({ success: false, error: "Unexpected response from OpenClaw" });
-        }
-      });
-    });
-  });
 
   // Get sender profile from extension cache or legacy DB
   // New lookups are triggered by the background prefetch service

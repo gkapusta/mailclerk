@@ -1,5 +1,10 @@
 import { type z } from "zod";
-import type { McpServerConfig, CliToolConfig, LlmProvider } from "../../shared/types";
+import type {
+  AgentRoutes,
+  McpServerConfig,
+  CliToolConfig,
+  LlmProvider,
+} from "../../shared/types";
 
 // Re-export renderer-safe types from the shared module to maintain a single
 // source of truth across the IPC boundary.
@@ -65,8 +70,8 @@ export interface AgentRunParams {
    *  use. The call is fire-and-forget; failures are logged, not thrown. */
   recordSessionStart: AgentSessionStartFn;
   signal: AbortSignal;
-  /** Per-task model override. When set, takes precedence over the framework config model. */
-  modelOverride?: string;
+  /** Per-task routes (interactive runs use agentChat). Default: the framework config routes. */
+  routes?: AgentRoutes;
 }
 
 export type AgentSessionStartFn = (args: {
@@ -169,23 +174,12 @@ export type NetFetchProxyFn = (
 // --- Framework config (subset of app config relevant to agents) ---
 
 export interface AgentFrameworkConfig {
-  model: string;
-  anthropicApiKey?: string;
-  ollamaCloud?: { enabled: boolean; apiKey: string; model: string };
-  /** Per-provider settings, keyed by provider id (e.g. "openclaw-agent"). */
+  /** Default routes, used by background auto-draft runs (agentDrafter). */
+  routes: AgentRoutes;
+  /** Required when a route's provider is "openrouter". */
+  openrouterApiKey?: string;
+  /** Per-provider settings, keyed by provider id (used by installed providers). */
   providers?: Record<string, ProviderSettings>;
-  /** OpenCode-specific settings. Kept top-level (not under providers) so the
-   *  provider can read it without going through ProviderSettings's narrow shape. */
-  opencode?: { enabled: boolean; model?: string };
-  /** Hostler-specific settings (hosted cloud agent backend). Kept top-level
-   *  for the same reason as opencode — harness/model don't fit ProviderSettings. */
-  hostler?: {
-    enabled: boolean;
-    apiKey?: string;
-    harness?: string;
-    model?: string;
-    baseUrl?: string;
-  };
   browserConfig?: {
     enabled: boolean;
     chromeDebugPort: number;
@@ -221,7 +215,7 @@ export type WorkerMessage =
       providerIds: string[];
       prompt: string;
       context: AgentContext;
-      modelOverride?: string;
+      routes?: AgentRoutes;
     }
   | { type: "cancel"; taskId: string }
   | { type: "confirm"; toolCallId: string; approved: boolean }

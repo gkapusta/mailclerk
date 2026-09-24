@@ -449,11 +449,8 @@ export async function inferStyleFromSentEmails(
     })
     .join("\n\n");
 
-  // Route through styleInference's configured provider/model. Default tier
-  // is opus (preserving the previous Anthropic behavior — this task benefits
-  // from a more capable model and runs rarely). Ollama-only users get whatever
-  // they configured for styleInference, falling back to their default Ollama
-  // model — no crash on missing Anthropic key.
+  // styleInference defaults to the largest tier: this benefits from a more
+  // capable model and runs rarely.
   const { provider, model } = getFeatureModelConfig("styleInference");
   const response = await createMessage(
     {

@@ -10,8 +10,8 @@ import type {
   WorkerMessage,
 } from "./types";
 import { getEmailSyncService } from "../ipc/sync.ipc";
-import { getConfig, getFeatureModelConfig, getModelIdForFeature } from "../ipc/settings.ipc";
-import { resolveAgentOllamaConfig } from "../../shared/types";
+import { getConfig, getFeatureModelConfig, getAgentRoutes } from "../ipc/settings.ipc";
+import type { AgentRoutes } from "../../shared/types";
 import * as db from "../db";
 import { buildStyleContext } from "../services/style-profiler";
 import { buildAgentMemoryContext } from "../services/memory-context";
@@ -62,18 +62,11 @@ export class AgentCoordinator {
 
   private buildBaseConfig(): AgentFrameworkConfig {
     const appConfig = getConfig();
-    const apiKey = appConfig.anthropicApiKey || process.env.ANTHROPIC_API_KEY || undefined;
     const browser = appConfig.agentBrowser;
-    const ollamaConfig = resolveAgentOllamaConfig(appConfig);
 
     return {
-      // When the resolver says the worker stays on Anthropic, force an Anthropic
-      // model name — even if featureProviders.agentDrafter is "ollama-cloud" alone,
-      // because getFeatureModelConfig would then return an Ollama model name and
-      // the worker (pointed at Anthropic) would 400 with invalid_model.
-      model: ollamaConfig?.model ?? getModelIdForFeature("agentDrafter"),
-      anthropicApiKey: apiKey,
-      ollamaCloud: ollamaConfig,
+      routes: getAgentRoutes("agentDrafter"),
+      openrouterApiKey: appConfig.openrouterApiKey || undefined,
       browserConfig: browser
         ? {
             enabled: browser.enabled,
@@ -83,25 +76,6 @@ export class AgentCoordinator {
         : undefined,
       mcpServers: appConfig.mcpServers,
       cliTools: appConfig.cliTools,
-      providers: {
-        "openclaw-agent": {
-          enabled: appConfig.openclaw?.enabled ?? false,
-          gatewayUrl: appConfig.openclaw?.gatewayUrl ?? "",
-          gatewayToken: appConfig.openclaw?.gatewayToken ?? "",
-        },
-      },
-      opencode: appConfig.opencode
-        ? { enabled: appConfig.opencode.enabled, model: appConfig.opencode.model }
-        : { enabled: false },
-      hostler: appConfig.hostler
-        ? {
-            enabled: appConfig.hostler.enabled,
-            apiKey: appConfig.hostler.apiKey || undefined,
-            harness: appConfig.hostler.harness,
-            model: appConfig.hostler.model,
-            baseUrl: appConfig.hostler.baseUrl,
-          }
-        : { enabled: false },
     };
   }
 
@@ -227,8 +201,8 @@ export class AgentCoordinator {
       bcc?: string[],
     ) => generateForwardForEmail({ emailId, accountId, instructions, to, cc, bcc }),
     // Logged once per provider.run(): stamps which harness and LLM backend were
-    // chosen for the session. The only visibility into OpenCode-driven sessions,
-    // since their actual LLM calls happen inside the spawned opencode server.
+    // chosen for the session. The only visibility into agent sessions,
+    // since their actual LLM calls happen inside the spawned CLI.
     recordAgentSessionStart: (args: Parameters<typeof recordAgentSessionStart>[0]) =>
       recordAgentSessionStart(args),
   } as const;
@@ -367,7 +341,7 @@ export class AgentCoordinator {
     providerIds: string[],
     prompt: string,
     context: AgentContext,
-    modelOverride?: string,
+    routes?: AgentRoutes,
   ): Promise<void> {
     const worker = this.ensureWorker();
 
@@ -436,7 +410,7 @@ export class AgentCoordinator {
     port1.start();
 
     // Send the run command with port2 to the worker
-    worker.postMessage({ type: "run", taskId, providerIds, prompt, context, modelOverride }, [
+    worker.postMessage({ type: "run", taskId, providerIds, prompt, context, routes }, [
       port2,
     ]);
   }

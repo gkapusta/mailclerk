@@ -10,8 +10,8 @@
  * Key invariant: draft memories never enter the prompt. Only promoted memories do.
  */
 import { randomUUID } from "crypto";
-import { createMessage, getClient, recordStreamingCall } from "./llm-service";
-import { getConfig } from "../ipc/settings.ipc";
+import { createMessage } from "./llm-service";
+import { getFeatureModelConfig } from "../ipc/settings.ipc";
 import {
   getThreadDraftBody,
   getDraftMemories,
@@ -35,21 +35,6 @@ import type {
 import { createLogger } from "./logger";
 
 const log = createLogger("draft-edit-learner");
-
-/**
- * Whether Anthropic credentials are available. The draft-edit learner uses
- * `messages.stream` with extended thinking — both Anthropic-specific. For
- * Ollama-only users we skip the learner entirely so it doesn't crash trying
- * to construct an Anthropic client without a key.
- */
-function hasAnthropicCredentials(): boolean {
-  if (process.env.ANTHROPIC_API_KEY) return true;
-  try {
-    return !!getConfig().anthropicApiKey;
-  } catch {
-    return false;
-  }
-}
 
 /** Result of learning from a draft edit */
 export interface DraftEditLearnResult {
@@ -178,16 +163,13 @@ async function analyzeDraftEdit(params: {
 }): Promise<DraftEditObservation[] | null> {
   const { originalDraft, sentBody, senderEmail, senderDomain, subject } = params;
 
-  const client = getClient();
-  const streamStartTime = Date.now();
-  const stream = client.messages.stream({
-    model: "claude-opus-4-20250514",
-    max_tokens: 16000,
-    thinking: {
-      type: "enabled",
-      budget_tokens: 10000,
-    },
-    messages: [
+  // Style learning is the same kind of judgment as style inference: largest tier.
+  const { provider, model } = getFeatureModelConfig("styleInference", "opus");
+  const response = await createMessage(
+    {
+      model,
+      max_tokens: 4000,
+      messages: [
       {
         role: "user",
         content: `You are analyzing how a user edited an AI-generated email draft before sending it. Extract up to 5 observations about editing patterns. These are candidate observations that will be confirmed by future edits — focus on the clearest stylistic signals.
@@ -219,7 +201,7 @@ Systematically examine the edit across these categories:
 5. **Word & phrase preferences** — specific word swaps (e.g. "schedule" → "find a time"), avoided words/phrases, vocabulary choices
 6. **Relationship-aware patterns** — does the edit suggest a different formality level for this specific person or domain vs. the user's general style?
 
-Use your thinking to reason through each category. For each potential observation, consider:
+Reason through each category before answering. For each potential observation, consider:
 - "If I applied this rule to 10 random future drafts, would it improve most of them?"
 - Is this a clear stylistic/structural preference, or a content/judgment call? Only the former are worth noting.
 
@@ -277,27 +259,11 @@ Return a JSON array of observations. If there are no generalizable patterns, ret
 Each item: {"scope":"...","scopeValue":"...","content":"...","emailContext":"brief 5-10 word description of the email topic, e.g. 'scheduling a coffee chat' or 'responding to a job application'"}
 
 Respond with ONLY the JSON array, no other text.`,
-      },
-    ],
-  });
-  const response = await stream.finalMessage();
-
-  // Record streaming call cost
-  const streamUsage = response.usage as unknown as Record<string, number>;
-  recordStreamingCall(
-    "claude-opus-4-20250514",
-    "draft-edit-learner-analyze",
-    streamUsage,
-    Date.now() - streamStartTime,
+        },
+      ],
+    },
+    { caller: "draft-edit-learner-analyze", provider },
   );
-
-  // Log thinking if present
-  const thinkingBlock = response.content.find((b) => b.type === "thinking");
-  if (thinkingBlock?.type === "thinking") {
-    log.info(
-      `[DraftEditLearner] === THINKING ===\n${thinkingBlock.thinking}\n[DraftEditLearner] === END THINKING ===`,
-    );
-  }
 
   const textBlock = response.content.find((b) => b.type === "text");
   const text = textBlock?.type === "text" ? textBlock.text : "";
@@ -347,9 +313,10 @@ async function matchDraftMemories(
   observations: DraftEditObservation[],
   draftMemories: DraftMemory[],
 ): Promise<Array<{ observationIndex: number; matchedDraftMemoryId: string | null }>> {
+  const { provider, model } = getFeatureModelConfig("styleInference", "sonnet");
   const response = await createMessage(
     {
-      model: "claude-sonnet-4-5-20250929",
+      model,
       max_tokens: 1024,
       messages: [
         {
@@ -377,7 +344,7 @@ Respond with ONLY a JSON array: [{"observationIndex": 0, "matchedDraftMemoryId":
         },
       ],
     },
-    { caller: "draft-edit-learner-match" },
+    { caller: "draft-edit-learner-match", provider },
   );
 
   const text = response.content[0]?.type === "text" ? response.content[0].text : "";
@@ -420,15 +387,10 @@ export async function filterAgainstPromotedMemories(
     return observations;
   }
 
-  // Anthropic-only path (uses Claude-specific streaming + thinking elsewhere).
-  if (!hasAnthropicCredentials()) {
-    log.info("[DraftEditLearner] No Anthropic credentials — skipping filter");
-    return observations;
-  }
-
+  const { provider, model } = getFeatureModelConfig("styleInference", "sonnet");
   const response = await createMessage(
     {
-      model: "claude-sonnet-4-5-20250929",
+      model,
       max_tokens: 1024,
       messages: [
         {
@@ -463,7 +425,7 @@ Respond with ONLY a JSON array: [{"observationIndex": 0, "isDuplicate": true/fal
         },
       ],
     },
-    { caller: "draft-edit-learner-filter" },
+    { caller: "draft-edit-learner-filter", provider },
   );
 
   const text = response.content[0]?.type === "text" ? response.content[0].text : "";
@@ -524,15 +486,10 @@ export async function consolidateMemoryScopes(
     return { action: "save", deletedIds: [], createdGlobal: null, coveringMemoryId: null };
   }
 
-  // Anthropic-only path. Without an Anthropic key, treat the candidate as new.
-  if (!hasAnthropicCredentials()) {
-    log.info("[DraftEditLearner] No Anthropic credentials — skipping consolidate");
-    return { action: "save", deletedIds: [], createdGlobal: null, coveringMemoryId: null };
-  }
-
+  const { provider, model } = getFeatureModelConfig("styleInference", "sonnet");
   const response = await createMessage(
     {
-      model: "claude-sonnet-4-5-20250929",
+      model,
       max_tokens: 1024,
       messages: [
         {
@@ -568,7 +525,7 @@ Respond with ONLY the JSON object.`,
         },
       ],
     },
-    { caller: "draft-edit-learner-consolidate", accountId },
+    { caller: "draft-edit-learner-consolidate", accountId, provider },
   );
 
   const text = response.content[0]?.type === "text" ? response.content[0].text : "";
@@ -689,12 +646,6 @@ export async function learnFromDraftEdit(params: {
   sentBodyHtml: string;
   sentBodyText?: string;
 }): Promise<DraftEditLearnResult | null> {
-  // The full edit-learning pipeline depends on Anthropic-specific features
-  // (extended thinking via `messages.stream`). Skip cleanly for Ollama-only users.
-  if (!hasAnthropicCredentials()) {
-    log.info("[DraftEditLearner] No Anthropic credentials — skipping learn");
-    return null;
-  }
   const { threadId, accountId, sentBodyHtml } = params;
   log.info(`[DraftEditLearner] Called for thread ${threadId}`);
 

@@ -11,21 +11,78 @@ import {
 import { stripQuotedContent } from "./strip-quoted-content";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import { createLogger } from "./logger";
+import { askJev, withCustomRules, ARCHIVE_READY_QUESTION, type JevSettings } from "./jev-classifier";
 
 const log = createLogger("archive-ready");
 
 export class ArchiveReadyAnalyzer {
   private model: string;
   private customPrompt: string | null;
-  private provider?: LlmProvider;
+  private provider: LlmProvider;
+  private jev: JevSettings | null;
 
-  constructor(model: string = "claude-sonnet-4-20250514", prompt?: string, provider?: LlmProvider) {
+  /** @param jev When set, Jev decides first and only unsure cases reach the LLM. */
+  constructor(
+    model: string,
+    prompt: string | undefined,
+    provider: LlmProvider,
+    jev: JevSettings | null = null,
+  ) {
     this.model = model;
     this.customPrompt = prompt && prompt !== DEFAULT_ARCHIVE_READY_PROMPT ? prompt : null;
     this.provider = provider;
+    this.jev = jev;
   }
 
   async analyzeThread(
+    threadEmails: DashboardEmail[],
+    userEmail?: string,
+  ): Promise<ArchiveReadyResult> {
+    let escalationNote = "";
+    if (this.jev) {
+      try {
+        const decision = await askJev({
+          settings: this.jev,
+          caller: "archive-ready-jev",
+          question: withCustomRules(ARCHIVE_READY_QUESTION, this.customPrompt),
+          state: this.threadState(threadEmails, userEmail),
+        });
+        const pct = Math.round(decision.p * 100);
+        if (decision.outcome === "yes") {
+          return { archive_ready: true, reason: `Jev: conversation is done (${pct}% likely)` };
+        }
+        if (decision.outcome === "no") {
+          return { archive_ready: false, reason: `Jev: still open (${100 - pct}% likely)` };
+        }
+        escalationNote = ` [Jev unsure: ${pct}% done]`;
+      } catch {
+        escalationNote = " [Jev unavailable]";
+      }
+    }
+    const result = await this.analyzeThreadWithLlm(threadEmails, userEmail);
+    return escalationNote ? { ...result, reason: result.reason + escalationNote } : result;
+  }
+
+  /** Same slice of the thread the LLM sees (last two messages), as structured state. */
+  private threadState(emails: DashboardEmail[], userEmail?: string) {
+    const sorted = [...emails].sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+    );
+    return {
+      user_email: userEmail?.toLowerCase() ?? null,
+      thread: {
+        subject: sorted[0]?.subject || "(no subject)",
+        message_count: sorted.length,
+        last_messages: sorted.slice(-2).map((email) => ({
+          sent_by_user: userEmail ? this.isFromUser(email, userEmail) : false,
+          from: email.from,
+          body: stripQuotedContent(email.snippet || email.body || "").slice(0, 1500),
+        })),
+      },
+    };
+  }
+
+  private async analyzeThreadWithLlm(
     threadEmails: DashboardEmail[],
     userEmail?: string,
   ): Promise<ArchiveReadyResult> {

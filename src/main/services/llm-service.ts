@@ -1,12 +1,16 @@
 /**
- * LLM Service — Central wrapper for all LLM API calls.
+ * LLM Service — Central wrapper for all one-shot LLM calls.
  *
- * Supports multiple providers via the Anthropic SDK (both Anthropic's API
- * and Ollama Cloud's Anthropic-compatible endpoint).
+ * Every call names its backend (see LlmProvider):
+ *  - openrouter: OpenRouter's Anthropic-compatible Messages API, through the
+ *    Anthropic SDK with a different base URL. Params and responses are the
+ *    Anthropic wire format, so callers are backend-agnostic.
+ *  - claude-subscription / codex-subscription: the user's own CLI logins,
+ *    adapted to the same Message shape in subscription-llm.ts.
  *
  * Three responsibilities:
- * 1. WRAP — Thin wrapper around anthropic.messages.create()
- * 2. RETRY — Exponential backoff on transient errors (non-blocking async setTimeout)
+ * 1. WRAP — one entry point (createMessage) for all backends
+ * 2. RETRY — Exponential backoff on transient OpenRouter errors
  * 3. RECORD — Every call logged to llm_calls table for cost tracking
  *
  * REDACTION: Never records email body/subject. Only IDs and metadata.
@@ -15,32 +19,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   MessageCreateParamsNonStreaming,
   Message,
+  ToolUnion,
 } from "@anthropic-ai/sdk/resources/messages";
-import type { LlmProvider } from "../../shared/types";
+import { z } from "zod";
+import { OPENROUTER_BASE_URL, type LlmProvider } from "../../shared/types";
+import { callClaudeSubscription, callCodexSubscription } from "./subscription-llm";
 import { createLogger } from "./logger";
 import { randomUUID } from "crypto";
 
 const log = createLogger("llm");
-
-// Approximate pricing per million tokens. Last updated: 2026-03-29.
-// These are approximate and will drift as Anthropic updates pricing.
-// TODO: Make updatable without code changes (config file or API).
-const PRICING: Record<
-  string,
-  { input: number; output: number; cacheRead: number; cacheWrite: number }
-> = {
-  "claude-opus-4-20250514": { input: 15.0, output: 75.0, cacheRead: 1.5, cacheWrite: 18.75 },
-  "claude-opus-4-6": { input: 15.0, output: 75.0, cacheRead: 1.5, cacheWrite: 18.75 },
-  "claude-sonnet-4-20250514": { input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75 },
-  "claude-sonnet-4-5-20250929": { input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75 },
-  "claude-haiku-4-5-20251001": { input: 0.8, output: 4.0, cacheRead: 0.08, cacheWrite: 1.0 },
-  // Older model IDs that may still be in use
-  "claude-3-5-sonnet-20241022": { input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75 },
-  "claude-3-5-haiku-20241022": { input: 0.8, output: 4.0, cacheRead: 0.08, cacheWrite: 1.0 },
-};
-
-// Default pricing for unknown models (use Sonnet pricing as a reasonable middle)
-const DEFAULT_PRICING = { input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75 };
 
 interface RetryConfig {
   maxRetries: number;
@@ -82,109 +69,70 @@ export interface UsageStats {
 export interface CreateOptions {
   /** Which service is making this call, for cost attribution */
   caller: string;
+  /** Backend that runs the call. Resolve it with getFeatureModelConfig(). */
+  provider: LlmProvider;
   /** Optional email ID for tracing */
   emailId?: string;
   /** Optional account ID for attribution */
   accountId?: string;
   /** Timeout in milliseconds (default: none) */
   timeoutMs?: number;
-  /** LLM provider to use. Defaults to "anthropic". */
-  provider?: LlmProvider;
   /**
-   * Ollama thinking mode (only honored when provider === "ollama-cloud").
-   * `false` → disable thinking (fastest; safe for non-reasoning models).
-   * `true` → standard thinking (default).
-   * `"low"` | `"medium"` | `"high"` → budget-constrained thinking effort.
-   * `"max"` → maximum thinking effort on capable models (deepseek-v4-pro etc.).
-   * Default: `true`. Reasoning-trained models (kimi-k2.6, gpt-oss, etc.) emit
-   * chain-of-thought regardless of this flag; setting it to `true` makes Ollama
-   * return that reasoning in `message.thinking` instead of dumping it into
-   * `message.content`. With `false`, free-form writers (compose, refine) ship
-   * the reasoning trace as the email body, and JSON-output callers (analyzer,
-   * calendaring, archive-ready) fail JSON.parse ~66% of the time on kimi-k2.6.
-   * Ignored for Anthropic.
+   * Let the model search the web. Each backend uses its own search: OpenRouter's
+   * `openrouter:web_search` server tool, Claude Code's WebSearch, Codex's live search.
    */
-  think?: boolean | "low" | "medium" | "high" | "max";
+  webSearch?: boolean;
 }
 
-// --- Anthropic client (api.anthropic.com) ---
-let _anthropicClient: Anthropic | null = null;
-let _defaultClient: Anthropic | null = null;
+// --- OpenRouter client ---
+let _openrouterApiKey: string | null = null;
+let _openrouterClient: Anthropic | null = null;
+let _testClient: Anthropic | null = null;
+
+/** Set the OpenRouter API key. Call at startup and whenever settings change it. */
+export function setOpenRouterApiKey(apiKey: string | undefined): void {
+  _openrouterApiKey = apiKey || null;
+  _openrouterClient = null;
+}
+
+export function getOpenRouterApiKey(): string | null {
+  return _openrouterApiKey;
+}
 
 /**
- * Replace the Anthropic client for testing. Pass null to reset.
+ * Replace the OpenRouter client for testing. Pass null to reset.
  * The mock must have a `messages.create()` method matching the SDK.
  */
 export function _setClientForTesting(client: unknown): void {
-  _anthropicClient = client as Anthropic;
+  _testClient = client as Anthropic;
 }
 
-/**
- * Reset the cached default client, forcing a fresh Anthropic() on next call.
- * Call this when the API key changes (e.g. via Settings).
- */
-export function resetClient(): void {
-  _defaultClient = null;
-}
-
-export function getClient(): Anthropic {
-  if (_anthropicClient) return _anthropicClient;
-  if (!_defaultClient) _defaultClient = new Anthropic();
-  return _defaultClient;
-}
-
-// --- Ollama Cloud client (ollama.com, Anthropic-compatible endpoint) ---
-let _ollamaClient: Anthropic | null = null;
-let _ollamaApiKey: string | null = null;
-
-/**
- * Configure the Ollama Cloud client. Call when the API key changes.
- */
-export function setOllamaConfig(apiKey: string): void {
-  _ollamaApiKey = apiKey || null;
-  _ollamaClient = null; // Force re-creation on next use
-}
-
-/**
- * Reset the Ollama client, forcing re-creation on next call.
- */
-export function resetOllamaClient(): void {
-  _ollamaClient = null;
-}
-
-/**
- * Replace the Ollama client for testing. Pass null to reset.
- */
-export function _setOllamaClientForTesting(client: unknown): void {
-  _ollamaClient = client as Anthropic;
-}
-
-function getOllamaClient(): Anthropic {
-  // In test mode, allow the injected mock client even without an API key
-  if (_ollamaClient) return _ollamaClient;
-  if (!_ollamaApiKey) {
-    throw new Error(
-      "Ollama Cloud API key not configured. Add your key in Settings → Extensions → Ollama Cloud.",
-    );
+function getOpenRouterClient(): Anthropic {
+  if (_testClient) return _testClient;
+  if (_openrouterClient) return _openrouterClient;
+  if (!_openrouterApiKey) {
+    throw new Error("OpenRouter API key not configured. Add it in Settings → AI.");
   }
-  // apiKey: null is intentional — the Anthropic SDK constructor falls back
-  // to process.env.ANTHROPIC_API_KEY when apiKey is undefined. For users with
-  // both keys configured, that env var is set, so omitting apiKey here would
-  // silently leak the Anthropic key to ollama.com (the SDK sends X-Api-Key
-  // alongside our Bearer authToken). Explicitly clearing it stops that.
-  _ollamaClient = new Anthropic({
-    baseURL: "https://ollama.com",
-    authToken: _ollamaApiKey,
+  // apiKey: null stops the SDK from falling back to process.env.ANTHROPIC_API_KEY,
+  // which it would otherwise send alongside our Bearer token.
+  _openrouterClient = new Anthropic({
+    baseURL: OPENROUTER_BASE_URL,
+    authToken: _openrouterApiKey,
     apiKey: null,
   });
-  return _ollamaClient;
+  return _openrouterClient;
 }
 
-/** Get the appropriate client for a provider. */
-function getClientForProvider(provider: LlmProvider | undefined): Anthropic {
-  if (provider === "ollama-cloud") return getOllamaClient();
-  return getClient();
-}
+// OpenRouter's server-side web search. Works for every model it routes to (native
+// search where the provider has it, Exa otherwise). Not part of the Anthropic
+// SDK's tool union, hence the one assertion: the SDK only serializes it.
+const OPENROUTER_WEB_SEARCH_TOOL = {
+  type: "openrouter:web_search",
+  parameters: { max_results: 5 },
+} as unknown as ToolUnion;
+
+// OpenRouter adds the charged amount (USD) to `usage`.
+const OpenRouterUsageCostSchema = z.object({ cost: z.number() });
 
 // Database handle — set via setDatabase() during app init
 type DatabaseInstance = {
@@ -236,23 +184,6 @@ export function setAnthropicServiceDb(db: DatabaseInstance): void {
   `);
 }
 
-function calculateCostCents(
-  model: string,
-  inputTokens: number,
-  outputTokens: number,
-  cacheReadTokens: number,
-  cacheCreateTokens: number,
-): number {
-  const pricing = PRICING[model] || DEFAULT_PRICING;
-  // input_tokens from the API already excludes cache tokens — they're separate fields
-  const inputCost = (inputTokens * pricing.input) / 1_000_000;
-  const outputCost = (outputTokens * pricing.output) / 1_000_000;
-  const cacheReadCost = (cacheReadTokens * pricing.cacheRead) / 1_000_000;
-  const cacheWriteCost = (cacheCreateTokens * pricing.cacheWrite) / 1_000_000;
-  // Convert dollars to cents
-  return (inputCost + outputCost + cacheReadCost + cacheWriteCost) * 100;
-}
-
 function recordCall(
   model: string,
   caller: string,
@@ -265,18 +196,14 @@ function recordCall(
   durationMs: number,
   success: boolean,
   errorMessage: string | null,
-  provider?: LlmProvider,
+  provider: LlmProvider,
+  costCents: number,
 ): void {
   if (!_insertStmt) {
     log.warn("LLM service: database not initialized, skipping call recording");
     return;
   }
 
-  // Ollama Cloud is subscription-based — no per-token cost
-  const costCents =
-    provider === "ollama-cloud"
-      ? 0
-      : calculateCostCents(model, inputTokens, outputTokens, cacheReadTokens, cacheCreateTokens);
 
   try {
     _insertStmt.run(
@@ -293,7 +220,7 @@ function recordCall(
       durationMs,
       success ? 1 : 0,
       errorMessage,
-      provider ?? "anthropic",
+      provider,
     );
   } catch (err) {
     // Recording failure must never break the LLM call
@@ -302,21 +229,12 @@ function recordCall(
 }
 
 /**
- * Record a streaming call's cost after it completes.
- * Use this for calls that bypass createMessage() (e.g., anthropic.messages.stream()).
- */
-/**
  * Record the start of an agent session: a single zero-token, zero-cost row
  * stamping which harness was selected and which LLM backend it routes to.
+ * Agent turns run inside the spawned CLI and bypass createMessage(), so this
+ * is the only per-session trace in llm_calls.
  *
- * This is the only signal we have for OpenCode-driven sessions — their
- * actual LLM calls happen inside the spawned `opencode` server (via its
- * bundled AI SDK adapter) and bypass createMessage()'s recording path.
- *
- * Caller convention: `agent-session-start:<harnessId>` (e.g. "agent-session-start:opencode")
- * so a `SELECT ... WHERE caller LIKE 'agent-session-start:%'` returns the
- * session log; harness, provider, and model live in dedicated columns so
- * filtering by any of them is trivial.
+ * Caller convention: `agent-session-start:<harnessId>`.
  */
 export function recordAgentSessionStart(args: {
   harness: string;
@@ -338,33 +256,38 @@ export function recordAgentSessionStart(args: {
     true,
     null,
     args.provider,
+    0,
   );
 }
 
-export function recordStreamingCall(
-  model: string,
-  caller: string,
-  usage: Record<string, number>,
-  durationMs: number,
-  options?: { emailId?: string; accountId?: string; provider?: LlmProvider },
-): void {
-  const inputTokens = usage.input_tokens || 0;
-  const outputTokens = usage.output_tokens || 0;
-  const cacheReadTokens = usage.cache_read_input_tokens || 0;
-  const cacheCreateTokens = usage.cache_creation_input_tokens || 0;
+/** Record a call made outside createMessage() (e.g. Jev's System One API). */
+export function recordExternalCall(args: {
+  model: string;
+  caller: string;
+  provider: LlmProvider;
+  inputTokens: number;
+  outputTokens: number;
+  costCents: number;
+  durationMs: number;
+  success: boolean;
+  errorMessage?: string;
+  emailId?: string;
+  accountId?: string;
+}): void {
   recordCall(
-    model,
-    caller,
-    options?.emailId || null,
-    options?.accountId || null,
-    inputTokens,
-    outputTokens,
-    cacheReadTokens,
-    cacheCreateTokens,
-    durationMs,
-    true,
-    null,
-    options?.provider,
+    args.model,
+    args.caller,
+    args.emailId ?? null,
+    args.accountId ?? null,
+    args.inputTokens,
+    args.outputTokens,
+    0,
+    0,
+    args.durationMs,
+    args.success,
+    args.errorMessage ?? null,
+    args.provider,
+    args.costCents,
   );
 }
 
@@ -376,251 +299,58 @@ function getRetryCategory(error: unknown): string | null {
   if (error instanceof Anthropic.RateLimitError) return "rate_limit";
   if (error instanceof Anthropic.InternalServerError) return "server_error";
   if (error instanceof Anthropic.APIConnectionError) return "connection";
-  // Check for 529 overloaded (comes as APIError with status 529)
-  if (error instanceof Anthropic.APIError && (error as { status?: number }).status === 529) {
-    return "server_error";
-  }
+  // 529 overloaded arrives as a plain APIError
+  if (error instanceof Anthropic.APIError && error.status === 529) return "server_error";
+  // Subscription CLIs retry internally; a failure there is final.
   return null;
 }
 
-/**
- * Adjust params for Ollama Cloud:
- * - Strip cache_control from system blocks AND from individual message content blocks
- *   (Ollama doesn't support prompt caching anywhere).
- * - Raise max_tokens to a high floor. Ollama models like minimax-m2.7:cloud emit
- *   long `thinking` blocks before their `text` block; with the small max_tokens our
- *   features set for Anthropic (e.g. 256 for analysis), the thinking budget consumes
- *   everything and the text block is never produced. Cost is $0 on Ollama (subscription),
- *   so raising the ceiling is free.
- */
-const OLLAMA_MIN_MAX_TOKENS = 4096;
-
-// Strip cache_control from a single block. The SDK union types (TextBlockParam,
-// ContentBlockParam) don't have a string index signature, so we narrow via `unknown`
-// rather than casting to Record<string, unknown>.
-function stripCacheControlFromBlock<T>(block: T): T {
-  if (typeof block !== "object" || block === null) return block;
-  const obj = block as unknown as Record<string, unknown>;
-  if (!("cache_control" in obj)) return block;
-  const { cache_control: _, ...rest } = obj;
-  return rest as unknown as T;
+interface BackendResult {
+  message: Message;
+  costCents: number;
 }
 
-function adjustParamsForOllama(
+async function callBackend(
   params: MessageCreateParamsNonStreaming,
-): MessageCreateParamsNonStreaming {
-  let next = params;
-
-  if (next.system && Array.isArray(next.system)) {
-    const system = next.system.map((block) => stripCacheControlFromBlock(block));
-    next = { ...next, system };
-  }
-
-  // cache_control can also appear on individual user/assistant message content blocks
-  // for multi-turn prompt caching. Strip those too — Ollama would reject them.
-  if (Array.isArray(next.messages)) {
-    const messages = next.messages.map((msg) => {
-      if (Array.isArray(msg.content)) {
-        const content = msg.content.map((block) => stripCacheControlFromBlock(block));
-        return { ...msg, content };
-      }
-      return msg;
-    });
-    next = { ...next, messages };
-  }
-
-  if (typeof next.max_tokens === "number" && next.max_tokens < OLLAMA_MIN_MAX_TOKENS) {
-    next = { ...next, max_tokens: OLLAMA_MIN_MAX_TOKENS };
-  }
-
-  return next;
-}
-
-// --- Native Ollama path (callOllamaNative) ---
-//
-// For non-agent features (analysis, drafts, etc.) we bypass the Anthropic SDK
-// and hit Ollama's native /api/chat directly. The native endpoint accepts a
-// `think` param that the Anthropic-compat /v1/messages endpoint does not —
-// we need it because reasoning-trained models (kimi-k2.6, gpt-oss) emit CoT
-// regardless of the flag, and only `think:true` makes Ollama return that CoT
-// in `message.thinking` instead of dumping it into `message.content`. With
-// `think:false`, writing callers ship the reasoning trace as the email body
-// and JSON callers fail to parse.
-//
-// Synthesizes an Anthropic-style Message so downstream callers (which extract
-// `.content[0].text`) don't need to change.
-//
-// The agent sidebar still goes through the Anthropic-compat endpoint because
-// it's driven by the Claude Code subprocess which only speaks Anthropic
-// protocol — we can't intercept its outgoing fetches without a proxy.
-
-/** Flatten Anthropic-style system param (string | TextBlockParam[]) to plain text. */
-function flattenSystemPrompt(system: MessageCreateParamsNonStreaming["system"]): string {
-  if (!system) return "";
-  if (typeof system === "string") return system;
-  return system
-    .map((block) => (typeof block === "string" ? block : block.type === "text" ? block.text : ""))
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-/** Flatten Anthropic-style message content (string | block[]) to plain text. */
-function flattenMessageContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((block) => {
-      if (typeof block === "string") return block;
-      if (block && typeof block === "object" && "type" in block && block.type === "text") {
-        return (block as { text: string }).text ?? "";
-      }
-      return "";
-    })
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-interface OllamaChatResponse {
-  model?: string;
-  message?: { role?: string; content?: string; thinking?: string };
-  prompt_eval_count?: number;
-  eval_count?: number;
-  done?: boolean;
-}
-
-/**
- * Synthesize an Anthropic-style Message from an Ollama /api/chat response so
- * downstream callers don't need to know which path was taken.
- */
-function synthesizeAnthropicMessage(
-  ollamaResponse: OllamaChatResponse,
-  requestedModel: string,
-): Message {
-  const text = ollamaResponse.message?.content ?? "";
-  const thinking = ollamaResponse.message?.thinking ?? "";
-  const inputTokens = ollamaResponse.prompt_eval_count ?? 0;
-  const outputTokens = ollamaResponse.eval_count ?? 0;
-
-  const content: Message["content"] = [];
-  if (thinking) {
-    // Anthropic's thinking block shape — included so callers that look for
-    // thinking text find it. Most downstream code just looks for type:"text".
-    content.push({
-      type: "thinking",
-      thinking,
-      signature: "",
-    } as unknown as Message["content"][number]);
-  }
-  content.push({ type: "text", text, citations: null } as unknown as Message["content"][number]);
-
-  return {
-    id: `ollama-native-${randomUUID()}`,
-    type: "message",
-    role: "assistant",
-    model: ollamaResponse.model ?? requestedModel,
-    content,
-    stop_reason: "end_turn",
-    stop_sequence: null,
-    usage: {
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      cache_creation_input_tokens: 0,
-      cache_read_input_tokens: 0,
-      server_tool_use: null,
-      service_tier: null,
-    } as Message["usage"],
-  } as Message;
-}
-
-async function callOllamaNative(
-  params: MessageCreateParamsNonStreaming,
-  think: CreateOptions["think"],
+  options: CreateOptions,
   signal: AbortSignal | undefined,
-): Promise<Message> {
-  if (!_ollamaApiKey) {
-    throw new Error(
-      "Ollama Cloud API key not configured. Add your key in Settings → Extensions → Ollama Cloud.",
-    );
+): Promise<BackendResult> {
+  switch (options.provider) {
+    case "openrouter": {
+      const withSearch = options.webSearch
+        ? { ...params, tools: [...(params.tools ?? []), OPENROUTER_WEB_SEARCH_TOOL] }
+        : params;
+      const message = await getOpenRouterClient().messages.create(withSearch, { signal });
+      const cost = OpenRouterUsageCostSchema.safeParse(message.usage);
+      return { message, costCents: cost.success ? cost.data.cost * 100 : 0 };
+    }
+    case "claude-subscription": {
+      const { message } = await callClaudeSubscription(params, {
+        signal,
+        webSearch: options.webSearch,
+      });
+      return { message, costCents: 0 };
+    }
+    case "codex-subscription": {
+      const { message } = await callCodexSubscription(params, {
+        signal,
+        webSearch: options.webSearch,
+      });
+      return { message, costCents: 0 };
+    }
   }
-
-  // Tools aren't currently translated for the native path. No Ollama-routed
-  // caller passes tools today (senderLookup uses Anthropic's web_search and
-  // is pinned to anthropic). Throw explicitly so a future caller adding tools
-  // sees a clear error instead of silently dropping them.
-  if (params.tools && params.tools.length > 0) {
-    throw new Error(
-      "callOllamaNative: tools not supported on native /api/chat path. Caller must route to Anthropic or extend the translation layer.",
-    );
-  }
-
-  const systemText = flattenSystemPrompt(params.system);
-  const ollamaMessages: Array<{ role: string; content: string }> = [];
-  if (systemText) ollamaMessages.push({ role: "system", content: systemText });
-  for (const msg of params.messages) {
-    ollamaMessages.push({ role: msg.role, content: flattenMessageContent(msg.content) });
-  }
-
-  const body: Record<string, unknown> = {
-    model: params.model,
-    stream: false,
-    messages: ollamaMessages,
-    options: {
-      num_predict:
-        typeof params.max_tokens === "number" ? params.max_tokens : OLLAMA_MIN_MAX_TOKENS,
-      ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
-    },
-  };
-  // think: false is meaningful (turn thinking OFF for non-reasoning models)
-  // so include it unless the caller omitted it entirely. Default to true:
-  // reasoning models on Ollama (kimi-k2.6, gpt-oss) emit CoT regardless of
-  // this flag, and only `true` causes the cloud to split the trace into a
-  // separate `message.thinking` field so it doesn't pollute `message.content`.
-  // See CreateOptions.think doc comment for details.
-  if (think !== undefined) body.think = think;
-  else body.think = true;
-
-  const res = await fetch("https://ollama.com/api/chat", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${_ollamaApiKey}`,
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    // Map Ollama HTTP errors to Anthropic SDK error shapes so the retry
-    // category detection in getRetryCategory() (which uses instanceof
-    // Anthropic.APIError / AuthenticationError / RateLimitError) still works.
-    // Use APIError.generate which accepts a generic status and headers: undefined.
-    throw Anthropic.APIError.generate(res.status, undefined, errText, undefined);
-  }
-
-  const ollamaResponse = (await res.json()) as OllamaChatResponse;
-  return synthesizeAnthropicMessage(ollamaResponse, params.model);
 }
 
 /**
- * Create a message using the configured LLM provider with retry and cost tracking.
+ * Create a message on the given backend with retry and cost tracking.
  */
 export async function createMessage(
   params: MessageCreateParamsNonStreaming,
   options: CreateOptions,
 ): Promise<Message> {
-  const { caller, emailId, accountId, timeoutMs, provider, think } = options;
-  const isOllama = provider === "ollama-cloud";
+  const { caller, emailId, accountId, timeoutMs, provider } = options;
   const model = params.model;
   const startTime = Date.now();
-
-  // Strip cache_control for Ollama (unsupported)
-  const effectiveParams = isOllama ? adjustParamsForOllama(params) : params;
-
-  // For Ollama we use the SDK's retry-category logic but call our native path
-  // instead of client.messages.create(). For Anthropic we use the SDK.
-  // _testOllamaClient overrides the native path in unit tests.
-  const client = isOllama ? null : getClientForProvider(provider);
   let lastError: unknown = null;
   let totalAttempts = 0;
 
@@ -639,44 +369,27 @@ export async function createMessage(
     }
 
     try {
-      let response: Message;
-      if (isOllama) {
-        // Native /api/chat path — honors `think` config. Also lets the unit
-        // test mock (set via _setOllamaClientForTesting) intercept via the
-        // injected messages.create shim, for backwards-compat with existing tests.
-        if (_ollamaClient) {
-          response = await _ollamaClient.messages.create(effectiveParams, {
-            signal: abortController?.signal,
-          });
-        } else {
-          response = await callOllamaNative(effectiveParams, think, abortController?.signal);
-        }
-      } else {
-        response = await client!.messages.create(effectiveParams, {
-          signal: abortController?.signal,
-        });
-      }
+      const { message: response, costCents } = await callBackend(
+        params,
+        options,
+        abortController?.signal,
+      );
 
-      // Success — record and return
-      const usage = response.usage as unknown as Record<string, number>;
-      const inputTokens = usage.input_tokens || 0;
-      const outputTokens = usage.output_tokens || 0;
-      const cacheReadTokens = usage.cache_read_input_tokens || 0;
-      const cacheCreateTokens = usage.cache_creation_input_tokens || 0;
-
+      const usage = response.usage;
       recordCall(
         model,
         caller,
         emailId || null,
         accountId || null,
-        inputTokens,
-        outputTokens,
-        cacheReadTokens,
-        cacheCreateTokens,
+        usage.input_tokens || 0,
+        usage.output_tokens || 0,
+        usage.cache_read_input_tokens || 0,
+        usage.cache_creation_input_tokens || 0,
         Date.now() - startTime,
         true,
         null,
         provider,
+        costCents,
       );
 
       if (totalAttempts > 1) {
@@ -738,6 +451,7 @@ export async function createMessage(
     false,
     errMsg,
     provider,
+    0,
   );
 
   throw lastError;

@@ -1,4 +1,5 @@
 import { EmailAnalyzer } from "./email-analyzer";
+import { jevSettingsFrom } from "./jev-classifier";
 import { ArchiveReadyAnalyzer } from "./archive-ready-analyzer";
 import {
   getEmail,
@@ -18,6 +19,7 @@ import {
   getConfig,
   getFeatureModelConfig,
   getBackgroundAgentProviderId,
+  getClassifierConfig,
 } from "../ipc/settings.ipc";
 import { getExtensionHost } from "../extensions";
 import { agentCoordinator } from "../agents/agent-coordinator";
@@ -164,7 +166,12 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     if (!this.analyzer) {
       const config = getConfig();
       const { model, provider } = getFeatureModelConfig("analysis");
-      this.analyzer = new EmailAnalyzer(model, config.analysisPrompt, provider);
+      this.analyzer = new EmailAnalyzer(
+        model,
+        config.analysisPrompt,
+        provider,
+        jevSettingsFrom(getClassifierConfig()),
+      );
     }
     return this.analyzer;
   }
@@ -177,6 +184,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         model,
         config.archiveReadyPrompt,
         provider,
+        jevSettingsFrom(getClassifierConfig()),
       );
     }
     return this.archiveReadyAnalyzer;

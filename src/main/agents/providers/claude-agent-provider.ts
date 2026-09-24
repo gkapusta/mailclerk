@@ -1,5 +1,3 @@
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
 import { type z } from "zod";
 import {
   query,
@@ -20,165 +18,18 @@ import type {
   AgentFrameworkConfig,
   ToolExecutorFn,
 } from "../types";
-import type { CliToolConfig } from "../../../shared/types";
+import type { CliToolConfig, LlmProvider } from "../../../shared/types";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { buildBashPreToolUseHook } from "./bash-hook";
 import { createLogger } from "../../services/logger";
+import {
+  buildClaudeCodeEnv,
+  buildEnvWithoutLlmRouting,
+  resolveClaudeCodeExecutable,
+  type ClaudeCodeRoute,
+} from "../../services/ai-runtime-env";
 
 const log = createLogger("claude-agent");
-
-/**
- * Resolve the platform-specific `claude` binary the SDK spawns, rewriting any
- * `app.asar` path component to `app.asar.unpacked`.
- *
- * SDK 0.3.x ships the actual `claude` executable as platform-specific optional
- * dependencies (`@anthropic-ai/claude-agent-sdk-<platform>-<arch>`). The SDK
- * resolves it via `createRequire(sdk.mjs).resolve(...)` and spawns it as a
- * native binary. In packaged Electron apps the resolver returns a path inside
- * `app.asar`, but `app.asar` is a single file, not a directory — calling
- * execve() on a path containing it fails at the kernel level with ENOTDIR.
- * Electron's asar shim transparently rewrites I/O paths but does NOT rewrite
- * spawn() targets, so we have to do it ourselves and pass the result via
- * `pathToClaudeCodeExecutable` to bypass the SDK's internal resolver.
- *
- * Mirrors the SDK's K2() resolution (sdk.mjs): tries the appropriate platform
- * suffixes in the same order so we land on the same binary the SDK would.
- *
- * Returns `undefined` when the platform package is missing (e.g. when the user
- * installed with `--omit=optional`); the SDK then surfaces its own clearer
- * "reinstall without --omit=optional" error.
- */
-const resolveClaudeCodeExecutable = (() => {
-  let cached: string | null | undefined;
-  return (): string | undefined => {
-    if (cached !== undefined) return cached ?? undefined;
-
-    try {
-      // Anchor resolution at the SDK's main entry (sdk.mjs) so we walk the
-      // same node_modules tree the SDK does. The platform package is typically
-      // installed as a nested dep of the SDK, not a sibling.
-      //
-      // Don't try to resolve "<pkg>/package.json" — the SDK's exports map only
-      // exposes specific subpaths, so Node throws ERR_PACKAGE_PATH_NOT_EXPORTED
-      // for anything not listed. Resolving the package name itself goes through
-      // the `.` export and returns sdk.mjs, which gives us a stable anchor.
-      const sdkEntryPath = require.resolve("@anthropic-ai/claude-agent-sdk");
-      const sdkReq = createRequire(sdkEntryPath);
-      const ext = process.platform === "win32" ? ".exe" : "";
-      const base = "@anthropic-ai/claude-agent-sdk";
-      const candidates =
-        process.platform === "android"
-          ? [`${base}-linux-${process.arch}-android`]
-          : process.platform === "linux"
-            ? // Match the SDK's K2 probe order: musl-first on a musl runtime,
-              // glibc-first on glibc. With both packages installed, the wrong
-              // ordering would land on an ELF that exec()s but fails to load
-              // its dynamic linker (musl-built binary on glibc, or vice versa).
-              isMuslRuntime()
-              ? [`${base}-linux-${process.arch}-musl`, `${base}-linux-${process.arch}`]
-              : [`${base}-linux-${process.arch}`, `${base}-linux-${process.arch}-musl`]
-            : [`${base}-${process.platform}-${process.arch}`];
-
-      for (const candidate of candidates) {
-        try {
-          const resolved = sdkReq.resolve(`${candidate}/claude${ext}`);
-          // Path-separator-aware rewrite: matches `/app.asar/` (POSIX) and
-          // `\app.asar\` (Windows). No-op when not inside an asar archive
-          // (dev runs, tests).
-          const unpacked = resolved.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
-          if (existsSync(unpacked)) {
-            cached = unpacked;
-            // Log here (not at every run() call) so the diagnostic fires once
-            // per process when the path is first computed.
-            log.info(`[ClaudeAgent:executable] ${unpacked}`);
-            return unpacked;
-          }
-        } catch {
-          // candidate not installed — try the next one
-        }
-      }
-    } catch {
-      // SDK itself unresolvable — surface as no override; SDK will throw its own error
-    }
-
-    cached = null;
-    log.info(`[ClaudeAgent:executable] (SDK default)`);
-    return undefined;
-  };
-})();
-
-/**
- * Mirror of the SDK's bx() musl detection. process.report.getReport() exposes
- * `header.glibcVersionRuntime` only when the process is linked against glibc;
- * its absence is the cheapest available signal that we're on musl (Alpine,
- * Wolfi). Kept in lockstep with resolveClaudeCodeExecutable's K2 mirror so we
- * land on the same binary the SDK would have chosen.
- */
-function isMuslRuntime(): boolean {
-  if (process.platform !== "linux") return false;
-  if (typeof process.report?.getReport !== "function") return false;
-  // Isolate getReport() failures (hardened sandboxes, Node internals bugs) so
-  // a musl-detection error doesn't propagate to the outer resolver's catch
-  // and force the SDK-default fallback — better to assume glibc order than
-  // to drop the whole override.
-  let report: unknown;
-  try {
-    report = process.report.getReport();
-  } catch {
-    return false;
-  }
-  // Node's ProcessReport type declares `header: object`, so narrow at the boundary.
-  if (typeof report !== "object" || report === null) return false;
-  if (!("header" in report)) return false;
-  const header = report.header;
-  if (typeof header !== "object" || header === null) return false;
-  // Present on glibc, absent on musl.
-  return !("glibcVersionRuntime" in header);
-}
-
-/**
- * Every env var Claude Code's CLI consults for model selection — discovered
- * by grepping node_modules/@anthropic-ai/claude-agent-sdk/cli.js for
- * `ANTHROPIC_[A-Z_]*MODEL` and `CLAUDE_CODE_[A-Z_]*MODEL`. If we miss any,
- * Claude Code falls back to a hardcoded Anthropic model name (e.g.
- * `claude-sonnet-4-5-20250929`) for that subtask, which 404s when the
- * request hits ollama.com. Shared between buildChildEnv (sets these) and
- * buildMcpStdioEnv (strips these) so a new var added to one stays in
- * lockstep with the other.
- */
-const MODEL_ENV_VARS = [
-  "ANTHROPIC_MODEL",
-  "ANTHROPIC_CUSTOM_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_SMALL_FAST_MODEL", // used for title gen, compaction, etc.
-  "CLAUDE_CODE_SUBAGENT_MODEL",
-] as const;
-
-/**
- * Vars buildChildEnv sets for LLM routing that must be stripped from
- * MCP child processes (preventing credential leakage and accidental
- * redirection of MCP-server-internal Anthropic calls).
- *
- * Intentionally excludes `ANTHROPIC_API_KEY` even though buildChildEnv
- * sets it in the Ollama branch (to the Ollama credential, to force the
- * SDK off its Keychain OAuth fallback). MCP stdio servers inherit env
- * from `process.env` — which holds the *user's real Anthropic API key* —
- * so stripping that key here would break MCP servers that legitimately
- * call api.anthropic.com. The crossover risk (Ollama credential leaking
- * to an MCP server expecting an Anthropic key) only exists for our agent
- * subprocess, which gets its env from buildChildEnv directly, not from
- * this strip list. If you ever add `ANTHROPIC_API_KEY` here, also drop
- * the re-add at the bottom of buildMcpStdioEnv — and remember Ollama-only
- * users will then have no Anthropic credential to re-add, breaking any
- * MCP server that calls api.anthropic.com.
- */
-const LLM_ROUTING_ENV_VARS = [
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_AUTH_TOKEN",
-  ...MODEL_ENV_VARS,
-] as const;
 
 /**
  * Claude Agent Provider - Uses the Claude Agent SDK to run an agent that
@@ -189,8 +40,7 @@ export class ClaudeAgentProvider implements AgentProvider {
   readonly config: AgentProviderConfig = {
     id: "claude",
     name: "Claude Agent",
-    description: "Anthropic Claude with full tool access via Claude Agent SDK",
-    auth: { type: "api_key", configKey: "ANTHROPIC_API_KEY" },
+    description: "Claude Agent SDK, on your Claude subscription or OpenRouter",
   };
 
   private frameworkConfig: AgentFrameworkConfig;
@@ -208,26 +58,22 @@ export class ClaudeAgentProvider implements AgentProvider {
       tools,
       toolExecutor,
       signal,
-      modelOverride,
+      routes,
       recordSessionStart,
     } = params;
+    const route = (routes ?? this.frameworkConfig.routes).claude;
 
     yield { type: "state", state: "running" };
 
-    // Record one row in llm_calls stamping which harness + LLM backend +
-    // model this session uses. Mirrors OpenCodeAgentProvider; gives us a
-    // consistent session-start log across harnesses for cost / usage analysis.
-    {
-      const sessionModel = modelOverride ?? this.frameworkConfig.model;
-      const ollamaCloudEnabled = !!this.frameworkConfig.ollamaCloud?.enabled;
-      recordSessionStart({
-        harness: "claude",
-        provider: ollamaCloudEnabled ? "ollama-cloud" : "anthropic",
-        model: sessionModel,
-        accountId: context.accountId,
-        emailId: context.currentEmailId,
-      });
-    }
+    // One llm_calls row per session stamping harness + backend + model; the
+    // actual turns run inside the CLI and aren't visible to llm-service.
+    recordSessionStart({
+      harness: "claude",
+      provider: route.provider,
+      model: route.model,
+      accountId: context.accountId,
+      emailId: context.currentEmailId,
+    });
 
     // Shared state: MCP tool handlers push results here, the main loop
     // flushes them as tool_call_end events before yielding the next message.
@@ -307,13 +153,9 @@ export class ClaudeAgentProvider implements AgentProvider {
         // stdio transport — command + args + env
         // Always inherit system env (PATH, etc.) so child processes work.
         // User env vars override base env intentionally (e.g. PATH for custom tool locations).
-        // IMPORTANT: do NOT use buildChildEnv() here — that adds LLM-routing vars
-        // (ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_DEFAULT_*_MODEL) intended
-        // only for the Claude Code subprocess. MCP servers are arbitrary user packages;
-        // leaking the Ollama auth token to them is a credential exposure, and any MCP
-        // server that itself calls the Anthropic SDK would silently get redirected to
-        // Ollama with an invalid model name.
-        const baseEnv = this.buildMcpStdioEnv();
+        // MCP servers are arbitrary user packages: they get no LLM-routing vars,
+        // so the OpenRouter key never leaks to them.
+        const baseEnv = buildEnvWithoutLlmRouting();
         let env: Record<string, string>;
         if (serverConfig.env) {
           const filtered = Object.fromEntries(
@@ -346,32 +188,15 @@ export class ClaudeAgentProvider implements AgentProvider {
     });
     mcpServerMap["mail-app-tools"] = mcpServer;
 
-    const resolvedModel = modelOverride ?? this.frameworkConfig.model;
-    const childEnv = this.buildChildEnv();
-    // For strings ≤8 chars the first-4/last-4 slices would overlap and reveal
-    // the whole secret. Anthropic/Ollama tokens are ≥50 chars in practice, but
-    // gate defensively in case redact() is ever reused for shorter values.
-    const redact = (v: string | undefined): string => {
-      if (!v) return "(unset)";
-      if (v.length <= 8) return `(redacted, len=${v.length})`;
-      return `${v.slice(0, 4)}…${v.slice(-4)} (len=${v.length})`;
-    };
-    log.info(
-      `[ClaudeAgent:route] model=${resolvedModel} base_url=${childEnv.ANTHROPIC_BASE_URL ?? "(unset)"} auth_token=${redact(childEnv.ANTHROPIC_AUTH_TOKEN)} api_key=${redact(childEnv.ANTHROPIC_API_KEY)} ollama_enabled=${!!this.frameworkConfig.ollamaCloud?.enabled} default_sonnet=${childEnv.ANTHROPIC_DEFAULT_SONNET_MODEL ?? "(unset)"}`,
-    );
+    const childEnv = buildClaudeCodeEnv(this.claudeCodeRoute(route.provider, route.model));
+    log.info(`[ClaudeAgent:route] provider=${route.provider} model=${route.model}`);
 
-    // SDK 0.3.x spawns a platform-specific native `claude` binary. The SDK's
-    // own resolver returns a path inside `app.asar` under packaged Electron,
-    // which fails execve() with ENOTDIR (asar is a file, not a directory).
-    // Resolve to the unpacked path ourselves and override the SDK's lookup.
-    // resolveClaudeCodeExecutable memoizes; the diagnostic log fires inside
-    // it on the first call rather than per run() invocation.
     const claudeCodeExecutable = resolveClaudeCodeExecutable();
 
     const q = query({
       prompt,
       options: {
-        model: resolvedModel,
+        model: route.model,
         systemPrompt,
         abortController,
         mcpServers: mcpServerMap,
@@ -533,84 +358,14 @@ export class ClaudeAgentProvider implements AgentProvider {
     return true;
   }
 
-  /**
-   * Build env for stdio MCP child processes. Inherits system env (PATH, etc.)
-   * but strips all LLM-routing vars — those are for the Claude Code subprocess
-   * only. MCP servers are arbitrary user packages: we don't want to leak our
-   * Ollama auth token, and we don't want any MCP server that itself calls
-   * Anthropic to be silently redirected to Ollama with an invalid model name.
-   */
-  private buildMcpStdioEnv(): Record<string, string> {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined) env[key] = value;
+  private claudeCodeRoute(provider: LlmProvider, model: string): ClaudeCodeRoute {
+    if (provider === "claude-subscription") return { kind: "claude-subscription" };
+    if (provider === "openrouter") {
+      const apiKey = this.frameworkConfig.openrouterApiKey;
+      if (!apiKey) throw new Error("OpenRouter API key not configured. Add it in Settings → AI.");
+      return { kind: "openrouter", apiKey, model };
     }
-    // Strip every var buildChildEnv sets for LLM routing.
-    for (const k of LLM_ROUTING_ENV_VARS) delete env[k];
-    // Pass through the user's Anthropic key (if any) so MCP servers that genuinely
-    // use Anthropic still work. This matches the pre-Ollama behavior.
-    if (this.frameworkConfig.anthropicApiKey) {
-      env.ANTHROPIC_API_KEY = this.frameworkConfig.anthropicApiKey;
-    }
-    delete env.CLAUDECODE;
-    return env;
-  }
-
-  /**
-   * Build the child process env for the Claude Code SDK subprocess.
-   * When Ollama Cloud is configured, sets ANTHROPIC_BASE_URL and AUTH_TOKEN
-   * so the spawned CLI process routes to Ollama. Otherwise, sets ANTHROPIC_API_KEY
-   * for Anthropic, or clears it to fall through to Claude Code's stored OAuth.
-   */
-  private buildChildEnv(): Record<string, string> {
-    // Filter out undefined values — Node's child_process coerces undefined to "undefined"
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined) env[key] = value;
-    }
-
-    const ollama = this.frameworkConfig.ollamaCloud;
-    if (ollama?.enabled && ollama.apiKey) {
-      // Point Claude Agent SDK at Ollama Cloud's Anthropic-compatible endpoint
-      env.ANTHROPIC_BASE_URL = "https://ollama.com";
-      env.ANTHROPIC_AUTH_TOKEN = ollama.apiKey;
-      // Setting ANTHROPIC_API_KEY explicitly forces the SDK to skip its
-      // Keychain OAuth fallback. Without this, Claude Code finds the
-      // "Claude Code-credentials" entry in macOS Keychain and uses an
-      // OAuth flow hardcoded to api.anthropic.com, ignoring our BASE_URL.
-      env.ANTHROPIC_API_KEY = ollama.apiKey;
-      // Remap every model env var Claude Code might consult. Without this,
-      // Claude Code subtasks (title gen, compaction, sub-agents) silently fall
-      // back to hardcoded Anthropic model names which 404 on Ollama Cloud.
-      for (const k of MODEL_ENV_VARS) env[k] = ollama.model;
-    } else if (this.frameworkConfig.anthropicApiKey) {
-      env.ANTHROPIC_API_KEY = this.frameworkConfig.anthropicApiKey;
-      delete env.ANTHROPIC_BASE_URL;
-      delete env.ANTHROPIC_AUTH_TOKEN;
-      for (const k of MODEL_ENV_VARS) delete env[k];
-    } else {
-      delete env.ANTHROPIC_API_KEY;
-      delete env.ANTHROPIC_BASE_URL;
-      delete env.ANTHROPIC_AUTH_TOKEN;
-      for (const k of MODEL_ENV_VARS) delete env[k];
-    }
-
-    // Prevent cli.js from detecting a "nested session" if CLAUDECODE leaks into
-    // the Electron process env (e.g. when launched from a Claude Code terminal).
-    delete env.CLAUDECODE;
-
-    // Disable all Claude Code SDK telemetry / error reporting / non-essential
-    // network calls. Without these, every agent run fans out 5+ requests to
-    // api.anthropic.com (event_logging/batch) and 1 to datadoghq.com (error
-    // logs) regardless of inference destination — wasted bandwidth, latency,
-    // and a potential privacy concern when the user has explicitly routed
-    // inference to a third-party endpoint (Ollama Cloud).
-    env.DISABLE_TELEMETRY = "1";
-    env.DISABLE_ERROR_REPORTING = "1";
-    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-    env.DO_NOT_TRACK = "1";
-
-    return env;
+    throw new Error(`The Claude agent can't run on ${provider}`);
   }
 }
 
@@ -673,7 +428,7 @@ function baseToolName(name: string): string {
   return name;
 }
 
-function buildSystemPrompt(
+export function buildSystemPrompt(
   context: AgentContext,
   tools: AgentToolSpec[],
   memoryContext?: string,

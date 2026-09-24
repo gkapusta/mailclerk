@@ -7,26 +7,16 @@ import type {
 import type { DashboardEmail, LlmProvider, SenderLookupProvider } from "../../../shared/types";
 
 export interface WebSearchProviderDeps {
-  /** Model id to use when sender lookup runs via Anthropic's bundled web_search tool. */
-  getModelId: () => string;
-  /**
-   * Which search backend to use, plus the Exa API key if relevant, plus
-   * whether an Anthropic API key is configured at all. The Anthropic flag
-   * lets us decide whether falling back to the bundled web_search path is a
-   * real option or would just AuthError (which the outer try/catch would
-   * swallow, leaving the user with a silently broken lookup).
-   */
+  /** Which search backend to use, plus the Exa API key if relevant. */
   getSearchConfig: () => {
     provider: SenderLookupProvider;
     exaApiKey: string;
-    anthropicConfigured: boolean;
   };
   /**
-   * Provider+model for the LLM that parses Exa search results. Allows the
-   * parsing step to be routed through Ollama Cloud independently of the
-   * search backend (the Exa search itself is a plain REST call).
+   * Backend+model of the senderLookup feature. It either searches the web
+   * itself ("llm" search) or only extracts the profile from Exa results.
    */
-  getParsingModelConfig: () => { provider: LlmProvider; model: string };
+  getModelConfig: () => { provider: LlmProvider; model: string };
 }
 
 // Known reminder/automated service patterns
@@ -200,26 +190,19 @@ function validateProfileData(
 }
 
 /**
- * Lookup a sender profile via Claude's bundled web_search tool. Single LLM
- * call that searches and extracts at once. Returns the parsed JSON text.
+ * Lookup a sender profile with the senderLookup backend's own web search.
+ * Single LLM call that searches and extracts at once. Returns the JSON text.
  */
-async function lookupViaAnthropic(
+async function lookupViaLlm(
   senderName: string,
   realSenderEmail: string,
   searchQuery: string,
-  modelId: string,
+  modelConfig: { provider: LlmProvider; model: string },
 ): Promise<string> {
   const response = await createMessage(
     {
-      model: modelId,
-      max_tokens: 200, // Responses are ~100 tokens
-      tools: [
-        {
-          type: "web_search_20250305",
-          name: "web_search",
-          max_uses: 1, // 1 search is usually enough
-        },
-      ],
+      model: modelConfig.model,
+      max_tokens: 400,
       messages: [
         {
           role: "user",
@@ -249,7 +232,7 @@ If you can't find specific information, return:
         },
       ],
     },
-    { caller: "web-search-sender-lookup" },
+    { caller: "web-search-sender-lookup", provider: modelConfig.provider, webSearch: true },
   );
 
   let text = "";
@@ -320,9 +303,8 @@ async function exaSearch(apiKey: string, query: string): Promise<ExaSearchResult
  *   1. Exa /search returns top result URLs + snippets (~600 chars each).
  *   2. Parsing LLM extracts structured profile JSON from those snippets.
  *
- * The parsing LLM uses whatever provider/model is configured for the
- * `senderLookup` feature — including Ollama Cloud, which can't be used on the
- * Anthropic path because that path depends on Claude's web_search tool.
+ * The parsing LLM uses whatever backend/model is configured for the
+ * `senderLookup` feature, with web search off.
  */
 async function lookupViaExa(
   senderName: string,
@@ -471,27 +453,15 @@ export function createWebSearchProvider(
         const searchQuery = buildSearchQuery(senderName, realSenderEmail);
         const searchConfig = deps.getSearchConfig();
 
-        // Resolve the backend. Exa is gated on an API key being present —
-        // without one we'd fail at request time. The Anthropic fallback is
-        // only viable when an Anthropic key is configured; on the
-        // Ollama+Exa-only onboarding path there isn't one, and silently
-        // calling the Anthropic SDK would AuthError → get swallowed by the
-        // outer try/catch → leave the user with a broken sender panel and
-        // no signal. Skip the fallback in that case and log clearly.
+        // Exa needs its key; without one, fall back to the backend's own search.
         let useExa = searchConfig.provider === "exa";
         if (useExa && !searchConfig.exaApiKey) {
-          if (searchConfig.anthropicConfigured) {
-            context.logger.warn(
-              "senderLookupProvider=exa but exaApiKey is empty; falling back to Anthropic web_search",
-            );
-            useExa = false;
-          } else {
-            context.logger.warn(
-              "senderLookupProvider=exa but exaApiKey is empty AND no Anthropic key is configured; skipping enrichment",
-            );
-            return null;
-          }
+          context.logger.warn(
+            "senderLookupProvider=exa but exaApiKey is empty; falling back to LLM web search",
+          );
+          useExa = false;
         }
+        const modelConfig = deps.getModelConfig();
 
         const jsonText = useExa
           ? await lookupViaExa(
@@ -499,10 +469,10 @@ export function createWebSearchProvider(
               realSenderEmail,
               searchQuery,
               searchConfig.exaApiKey,
-              deps.getParsingModelConfig(),
+              modelConfig,
               context,
             )
-          : await lookupViaAnthropic(senderName, realSenderEmail, searchQuery, deps.getModelId());
+          : await lookupViaLlm(senderName, realSenderEmail, searchQuery, modelConfig);
 
         // Parse the JSON response - handle various formats the LLM might return
         const profileData = parseProfileResponse(jsonText, senderName, context);

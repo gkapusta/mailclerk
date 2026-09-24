@@ -405,21 +405,9 @@ ipcMain.handle("default-mail-app:get-pending", () => {
 const _db = initDatabase();
 
 // Wire up LLM service cost tracking
-import { setAnthropicServiceDb, setOllamaConfig } from "./services/llm-service";
+import { setAnthropicServiceDb, setOpenRouterApiKey } from "./services/llm-service";
 setAnthropicServiceDb(_db);
-
-// If no ANTHROPIC_API_KEY in env (e.g. packaged app with no .env), read from stored config
-// so that services using `new Anthropic()` pick it up automatically.
-{
-  const config = getConfig();
-  if (!process.env.ANTHROPIC_API_KEY && config.anthropicApiKey) {
-    process.env.ANTHROPIC_API_KEY = config.anthropicApiKey;
-  }
-  // Initialize Ollama Cloud client if configured
-  if (config.ollamaCloud?.apiKey) {
-    setOllamaConfig(config.ollamaCloud.apiKey);
-  }
-}
+setOpenRouterApiKey(getConfig().openrouterApiKey);
 
 app.whenReady().then(async () => {
   // Set the session download path to prevent Chromium from probing ~/Downloads.

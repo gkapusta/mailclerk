@@ -229,10 +229,9 @@ const api = {
     get: (): Promise<unknown> => ipcRenderer.invoke("settings:get"),
     set: (config: Record<string, unknown>): Promise<unknown> =>
       ipcRenderer.invoke("settings:set", config),
-    validateApiKey: (apiKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("settings:validate-api-key", { apiKey }),
-    validateOllamaKey: (apiKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("settings:validate-ollama-key", { apiKey }),
+    validateOpenRouterKey: (apiKey: string): Promise<unknown> =>
+      ipcRenderer.invoke("settings:validate-openrouter-key", { apiKey }),
+    getAiBackendStatus: (): Promise<unknown> => ipcRenderer.invoke("settings:ai-backend-status"),
     getPrompts: (): Promise<unknown> => ipcRenderer.invoke("settings:get-prompts"),
     setPrompts: (prompts: {
       analysisPrompt?: string;
@@ -255,11 +254,6 @@ const api = {
     exportLogs: (): Promise<unknown> => ipcRenderer.invoke("settings:export-logs"),
     validateGithubToken: (token: string): Promise<unknown> =>
       ipcRenderer.invoke("settings:validate-github-token", token),
-    testOpenclawConnection: (): Promise<{ success: boolean; error?: string }> =>
-      ipcRenderer.invoke("settings:test-openclaw-connection") as Promise<{
-        success: boolean;
-        error?: string;
-      }>,
   },
 
   // Memory operations (persistent AI preferences)

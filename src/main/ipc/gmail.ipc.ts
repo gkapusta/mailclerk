@@ -1,6 +1,7 @@
 import { ipcMain } from "electron";
 import { GmailClient } from "../services/gmail-client";
 import { saveEmail, getEmailIds, getInboxEmails, getEmail, saveAccount, getAccounts } from "../db";
+import { getAiBackendStatus } from "../services/ai-backend-status";
 import { getConfig } from "./settings.ipc";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
 import { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } from "../demo/fake-inbox";
@@ -57,7 +58,6 @@ export function registerGmailIpc(): void {
       IpcResponse<{
         hasCredentials: boolean;
         hasTokens: boolean;
-        hasAnthropicKey: boolean;
         hasLlmProvider: boolean;
       }>
     > => {
@@ -68,7 +68,6 @@ export function registerGmailIpc(): void {
           data: {
             hasCredentials: true,
             hasTokens: true,
-            hasAnthropicKey: true,
             hasLlmProvider: true,
           },
         };
@@ -76,16 +75,16 @@ export function registerGmailIpc(): void {
 
       try {
         const client = new GmailClient();
-        const config = getConfig();
-        const hasAnthropicKey = !!(process.env.ANTHROPIC_API_KEY || config.anthropicApiKey);
-        const hasOllamaCloudKey = !!config.ollamaCloud?.apiKey;
+        // Any one working backend is enough to use the app; Settings → AI
+        // shows which features need which.
+        const status = await getAiBackendStatus(getConfig().openrouterApiKey);
         return {
           success: true,
           data: {
             hasCredentials: client.hasCredentials(),
             hasTokens: client.hasTokens(),
-            hasAnthropicKey,
-            hasLlmProvider: hasAnthropicKey || hasOllamaCloudKey,
+            hasLlmProvider:
+              status.openrouter.configured || status.claude.loggedIn || status.codex.loggedIn,
           },
         };
       } catch (error) {

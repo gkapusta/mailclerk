@@ -290,17 +290,14 @@ async function analyzeOverride(override: AnalysisOverride): Promise<AnalysisObse
     return null;
   }
 
-  // Honor the user's provider choice for analysis. When routed to Ollama, we
-  // use the configured Ollama model — the hardcoded Claude model below would
-  // be invalid there. (For Anthropic the hardcoded model wins as before.)
-  const { provider, model: ollamaModel } = getFeatureModelConfig("analysis");
-  const isOllama = provider === "ollama-cloud";
+  // Learning runs on the analysis backend, sized for the task.
+  const { provider, model } = getFeatureModelConfig("analysis", "sonnet");
 
   const overrideDesc = formatOverrideDescription(override);
 
   const response = await createMessage(
     {
-      model: isOllama ? ollamaModel : "claude-sonnet-4-20250514",
+      model,
       max_tokens: 2048,
       messages: [
         {
@@ -395,12 +392,12 @@ async function matchAnalysisDraftMemories(
     return observations.map((_, i) => ({ observationIndex: i, matchedDraftMemoryId: null }));
   }
 
-  const { provider, model: ollamaModel } = getFeatureModelConfig("analysis");
-  const isOllama = provider === "ollama-cloud";
+  // Learning runs on the analysis backend, sized for the task.
+  const { provider, model } = getFeatureModelConfig("analysis", "sonnet");
 
   const response = await createMessage(
     {
-      model: isOllama ? ollamaModel : "claude-sonnet-4-5-20250929",
+      model,
       max_tokens: 1024,
       messages: [
         {
@@ -421,9 +418,8 @@ Respond with ONLY a JSON array: [{"observationIndex": 0, "matchedDraftMemoryId":
     { caller: "analysis-edit-learner-match", provider },
   );
 
-  // Find the first text block — Ollama-routed thinking models emit a
-  // `thinking` block before the `text` block, so content[0] would be the
-  // wrong type and we'd silently parse "" → degraded match results.
+  // Find the first text block — reasoning models can emit a `thinking` block
+  // first, so content[0] isn't necessarily the text.
   const textBlock = response.content.find((b) => b.type === "text");
   const text = textBlock?.type === "text" ? textBlock.text : "";
   const parsed = parseJsonArray<{
@@ -458,12 +454,12 @@ async function classifyScope(
     return { scope: "person", scopeValue: senderEmail.toLowerCase() };
   }
 
-  const { provider, model: ollamaModel } = getFeatureModelConfig("analysis");
-  const isOllama = provider === "ollama-cloud";
+  // Learning runs on the analysis backend, sized for the task.
+  const { provider, model } = getFeatureModelConfig("analysis", "haiku");
 
   const response = await createMessage(
     {
-      model: isOllama ? ollamaModel : "claude-haiku-4-5-20251001",
+      model,
       max_tokens: 256,
       messages: [
         {
@@ -490,9 +486,8 @@ For global: scopeValue = null`,
     { caller: "analysis-edit-learner-classify-scope", provider },
   );
 
-  // Find the first text block — Ollama-routed thinking models emit a
-  // `thinking` block before the `text` block, so content[0] would be the
-  // wrong type and we'd silently parse "" → degraded match results.
+  // Find the first text block — reasoning models can emit a `thinking` block
+  // first, so content[0] isn't necessarily the text.
   const textBlock = response.content.find((b) => b.type === "text");
   const text = textBlock?.type === "text" ? textBlock.text : "";
   try {

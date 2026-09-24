@@ -1,7 +1,8 @@
 import { ipcMain, BrowserWindow } from "electron";
+import { jevSettingsFrom } from "../services/jev-classifier";
 import { EmailAnalyzer } from "../services/email-analyzer";
 import { getEmail, saveAnalysis, getInboxEmails, getAccounts } from "../db";
-import { getConfig, getFeatureModelConfig } from "./settings.ipc";
+import { getConfig, getFeatureModelConfig, getClassifierConfig } from "./settings.ipc";
 import type { IpcResponse, DashboardEmail, Email } from "../../shared/types";
 import { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } from "../demo/fake-inbox";
 import {
@@ -40,7 +41,12 @@ function getAnalyzer(): EmailAnalyzer {
   if (!analyzer) {
     const config = getConfig();
     const { model, provider } = getFeatureModelConfig("analysis");
-    analyzer = new EmailAnalyzer(model, config.analysisPrompt, provider);
+    analyzer = new EmailAnalyzer(
+      model,
+      config.analysisPrompt,
+      provider,
+      jevSettingsFrom(getClassifierConfig()),
+    );
   }
   return analyzer;
 }

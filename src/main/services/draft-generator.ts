@@ -64,18 +64,18 @@ export class DraftGenerator {
   private model: string;
   private calendaringModel: string;
   private prompt: string;
-  private provider?: LlmProvider;
-  private calendaringProvider?: LlmProvider;
+  private provider: LlmProvider;
+  private calendaringProvider: LlmProvider;
 
   constructor(
-    model: string = "claude-sonnet-4-20250514",
-    prompt: string = DEFAULT_DRAFT_PROMPT,
-    calendaringModel?: string,
-    provider?: LlmProvider,
-    calendaringProvider?: LlmProvider,
+    model: string,
+    prompt: string,
+    calendaringModel: string,
+    provider: LlmProvider,
+    calendaringProvider: LlmProvider,
   ) {
     this.model = model;
-    this.calendaringModel = calendaringModel ?? model;
+    this.calendaringModel = calendaringModel;
     // Always append format suffix so the user can't accidentally remove it
     this.prompt = prompt + DRAFT_FORMAT_SUFFIX;
     this.provider = provider;

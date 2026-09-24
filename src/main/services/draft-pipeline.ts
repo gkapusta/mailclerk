@@ -5,9 +5,10 @@
  * Centralizes: email lookup → auto-analysis → style context → prompt
  * assembly → DraftGenerator call → DB save.
  */
+import { jevSettingsFrom } from "./jev-classifier";
 import { getEmail, saveAnalysis } from "../db";
 import { saveDraftAndSync } from "./gmail-draft-sync";
-import { getConfig, getFeatureModelConfig } from "../ipc/settings.ipc";
+import { getConfig, getFeatureModelConfig, getClassifierConfig } from "../ipc/settings.ipc";
 import { getEmailSyncService } from "../ipc/sync.ipc";
 import { buildStyleContext } from "./style-profiler";
 import { buildMemoryContext } from "./memory-context";
@@ -143,6 +144,7 @@ export async function generateDraftForEmail(
       analysisConfig.model,
       config.analysisPrompt ?? undefined,
       analysisConfig.provider,
+      jevSettingsFrom(getClassifierConfig()),
     );
     const analysisResult = await analyzer.analyze(emailForDraft);
     saveAnalysis(emailId, analysisResult.needs_reply, analysisResult.reason);

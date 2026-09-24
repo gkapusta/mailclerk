@@ -2,7 +2,6 @@
  * Renderer-safe agent types. No Node.js or Electron imports.
  * These are the types used by the Zustand store and React components.
  */
-import { DEFAULT_BACKGROUND_AGENT_PROVIDER } from "./types";
 
 // Re-export event types that are safe for renderer
 export type AgentTaskState =
@@ -138,5 +137,5 @@ export function deriveTraceProviderIds(events: ScopedAgentEvent[]): string[] {
   for (const event of events) {
     if (typeof event.providerId === "string") ids.add(event.providerId);
   }
-  return ids.size > 0 ? [...ids] : [DEFAULT_BACKGROUND_AGENT_PROVIDER];
+  return ids.size > 0 ? [...ids] : ["claude"];
 }

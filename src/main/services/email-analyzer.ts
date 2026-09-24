@@ -11,6 +11,14 @@ import { stripQuotedContent } from "./strip-quoted-content";
 import { stripJsonFences } from "../../shared/strip-json-fences";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import { createLogger } from "./logger";
+import {
+  askJev,
+  extractAddress,
+  headerContainsAddress,
+  withCustomRules,
+  NEEDS_REPLY_QUESTION,
+  type JevSettings,
+} from "./jev-classifier";
 
 const log = createLogger("analyzer");
 // Lazy-imported to avoid pulling in ../db → electron at module load time,
@@ -142,16 +150,88 @@ Now analyze the following email:`;
 export class EmailAnalyzer {
   private model: string;
   private customPrompt: string | null;
-  private provider?: LlmProvider;
+  private provider: LlmProvider;
+  private jev: JevSettings | null;
 
-  constructor(model: string = "claude-sonnet-4-20250514", prompt?: string, provider?: LlmProvider) {
+  /**
+   * @param jev When set, Jev decides first and only unsure cases reach the LLM
+   *   (`model` on `provider`). Null skips Jev entirely.
+   */
+  constructor(
+    model: string,
+    prompt: string | undefined,
+    provider: LlmProvider,
+    jev: JevSettings | null = null,
+  ) {
     this.model = model;
     // Only use custom prompt if it differs from default
     this.customPrompt = prompt && prompt !== DEFAULT_ANALYSIS_PROMPT ? prompt : null;
     this.provider = provider;
+    this.jev = jev;
   }
 
   async analyze(email: Email, userEmail?: string, accountId?: string): Promise<AnalysisResult> {
+    let escalationNote = "";
+    if (this.jev) {
+      try {
+        const decision = await this.askJev(this.jev, email, userEmail, accountId);
+        const pct = Math.round(decision.p * 100);
+        if (decision.outcome === "yes") {
+          return { needs_reply: true, reason: `Jev: needs a reply (${pct}% likely)` };
+        }
+        if (decision.outcome === "no") {
+          return { needs_reply: false, reason: `Jev: no reply needed (${100 - pct}% likely)` };
+        }
+        escalationNote = ` [Jev unsure: ${pct}% needs reply]`;
+      } catch {
+        // Jev unavailable: the LLM decides alone. askJev already logged and recorded it.
+        escalationNote = " [Jev unavailable]";
+      }
+    }
+    const result = await this.analyzeWithLlm(email, userEmail, accountId);
+    return escalationNote ? { ...result, reason: result.reason + escalationNote } : result;
+  }
+
+  private async askJev(
+    settings: JevSettings,
+    email: Email,
+    userEmail: string | undefined,
+    accountId: string | undefined,
+  ) {
+    const senderEmail = extractAddress(email.from);
+    let senderNotes = "";
+    if (accountId) {
+      const buildCtx = await getBuildAnalysisMemoryContext();
+      senderNotes = buildCtx(senderEmail, accountId).trim();
+    }
+    const user = userEmail?.toLowerCase();
+    return askJev({
+      settings,
+      caller: "email-analyzer-jev",
+      emailId: email.id,
+      accountId,
+      question: withCustomRules(NEEDS_REPLY_QUESTION, this.customPrompt),
+      state: {
+        user_email: user ?? null,
+        sent_by_user: user ? senderEmail === user : false,
+        user_only_cc: user
+          ? !headerContainsAddress(email.to, user) && headerContainsAddress(email.cc, user)
+          : false,
+        message: {
+          from: email.from,
+          subject: email.subject,
+          body: this.formatEmailForAnalysis(email),
+        },
+        ...(senderNotes ? { user_preferences: senderNotes } : {}),
+      },
+    });
+  }
+
+  private async analyzeWithLlm(
+    email: Email,
+    userEmail?: string,
+    accountId?: string,
+  ): Promise<AnalysisResult> {
     const emailContent = this.formatEmailForAnalysis(email);
 
     // Always append JSON format suffix to ensure structured output,

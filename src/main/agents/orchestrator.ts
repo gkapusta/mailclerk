@@ -13,9 +13,8 @@ import type {
 } from "./types";
 import { AgentProviderRegistry } from "./providers/registry";
 import { ClaudeAgentProvider } from "./providers/claude-agent-provider";
-import { OpenClawAgentProvider } from "./providers/openclaw/openclaw-agent-provider";
-import { OpenCodeAgentProvider } from "./providers/opencode/opencode-agent-provider";
-import { HostlerAgentProvider } from "./providers/hostler/hostler-agent-provider";
+import { CodexAgentProvider } from "./providers/codex-agent-provider";
+import type { AgentRoutes } from "../../shared/types";
 import { PermissionGate } from "./permission-gate";
 import type { ToolRegistry } from "./tools/registry";
 import type { ProxyContext } from "./tools/types";
@@ -59,25 +58,8 @@ export class AgentOrchestrator {
     // Register the Claude provider by default
     this.providerRegistry.register(new ClaudeAgentProvider(deps.config));
 
-    // Register the OpenClaw provider
-    const ocSettings = deps.config.providers?.["openclaw-agent"];
-    this.providerRegistry.register(
-      new OpenClawAgentProvider({
-        enabled: ocSettings?.enabled ?? false,
-        gatewayUrl: ocSettings?.gatewayUrl ?? "",
-        gatewayToken: ocSettings?.gatewayToken ?? "",
-      }),
-    );
-
-    // Register the OpenCode provider — multi-provider open-source agent
-    // harness alternative to Claude Agent SDK. Off by default; user enables
-    // in Settings → AI / Agents.
-    this.providerRegistry.register(new OpenCodeAgentProvider(deps.config));
-
-    // Register the Hostler provider — hosted cloud agent backend; the harness
-    // runs in a hostler.dev sandbox while tool calls execute locally. Off by
-    // default; user enables in Settings → Extensions.
-    this.providerRegistry.register(new HostlerAgentProvider(deps.config));
+    // Codex agent on the user's ChatGPT subscription
+    this.providerRegistry.register(new CodexAgentProvider(deps.config));
 
     // Register any auto-discovered private providers
     for (const provider of discoverPrivateProviders(deps.config)) {
@@ -168,7 +150,7 @@ export class AgentOrchestrator {
     providerIds: string[],
     prompt: string,
     context: AgentContext,
-    modelOverride?: string,
+    routes?: AgentRoutes,
   ): Promise<void> {
     if (providerIds.length === 0) {
       throw new Error("runCommand requires at least one provider ID");
@@ -239,7 +221,7 @@ export class AgentOrchestrator {
               netFetch: this.deps.netFetchProxy,
               recordSessionStart: this.deps.recordAgentSessionStart,
               signal: abortController.signal,
-              modelOverride,
+              routes,
             });
 
             let result: IteratorResult<AgentEvent, AgentRunResult>;
