@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useAppStore } from "../store";
 import type { ScopedAgentEvent, AgentTaskState, AgentTaskInfo } from "../../shared/agent-types";
-import { DEFAULT_BACKGROUND_AGENT_PROVIDER } from "../../shared/types";
+import { DEFAULT_AGENT_RUNTIME } from "../../shared/types";
 import { AgentConfirmationDialog } from "./AgentConfirmationDialog";
 import { trackEvent } from "../services/posthog";
 
@@ -344,14 +344,6 @@ function ErrorBlock({
         >
           Sign in to agent service
         </button>
-      </div>
-    );
-  }
-
-  if (message === "OPENCLAW_NOT_CONFIGURED") {
-    return (
-      <div className="px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-700 dark:text-amber-300">
-        <p>OpenClaw agent not configured. Enable it in Settings → Extensions.</p>
       </div>
     );
   }
@@ -765,7 +757,7 @@ export const AgentTabContent = memo(function AgentTabContent({ emailId }: { emai
         startAgentTask(
           taskId,
           emailId,
-          result.data.providerIds ?? [DEFAULT_BACKGROUND_AGENT_PROVIDER],
+          result.data.providerIds ?? [DEFAULT_AGENT_RUNTIME],
           task?.prompt || "",
           reusedContext ?? {
             accountId: email?.accountId || "",
@@ -805,8 +797,7 @@ export const AgentTabContent = memo(function AgentTabContent({ emailId }: { emai
 
     // Only count conversation ids belonging to a provider that will actually
     // run this follow-up. The background provider is configurable, so a task
-    // context can carry a stale id from a previous provider (e.g. a hostler
-    // session id after a regenerate resolved to claude) — treating that as
+    // context can carry a stale id from a previous provider — treating that as
     // "stateful" would send Claude the bare prompt with no history.
     const hasStatefulProvider = currentTask.providerIds.some((id) => providerConversationIds[id]);
 

@@ -31,7 +31,8 @@ async function claudeStatus(): Promise<AiBackendStatus["claude"]> {
       { env: buildEnvWithoutLlmRouting(), timeout: 10_000 },
     );
     const status = ClaudeAuthStatusSchema.parse(JSON.parse(stdout));
-    if (!status.loggedIn) return { loggedIn: false, detail: "Not logged in. Run `claude` and log in." };
+    if (!status.loggedIn)
+      return { loggedIn: false, detail: "Not logged in. Run `claude` and log in." };
     const plan = status.subscriptionType ? ` (${status.subscriptionType})` : "";
     return { loggedIn: true, detail: `${status.email ?? status.authMethod ?? "Logged in"}${plan}` };
   } catch (error) {
@@ -57,7 +58,9 @@ async function codexStatus(): Promise<AiBackendStatus["codex"]> {
   }
 }
 
-export async function getAiBackendStatus(openrouterApiKey: string | undefined): Promise<AiBackendStatus> {
+export async function getAiBackendStatus(
+  openrouterApiKey: string | undefined,
+): Promise<AiBackendStatus> {
   const [claude, codex] = await Promise.all([claudeStatus(), codexStatus()]);
   return { openrouter: { configured: Boolean(openrouterApiKey) }, claude, codex };
 }
@@ -74,5 +77,22 @@ export async function validateOpenRouterKey(apiKey: string): Promise<string | nu
     return null;
   } catch (error) {
     return `Could not reach OpenRouter: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * Run the CLI's own login flow (opens the browser). Returns an error message,
+ * or null on success. Subscription credentials stay owned by the CLI.
+ */
+export async function loginAiBackend(backend: "claude" | "codex"): Promise<string | null> {
+  const [cmd, args, env] =
+    backend === "claude"
+      ? [resolveClaudeCodeExecutable() ?? "claude", ["auth", "login"], buildEnvWithoutLlmRouting()]
+      : [resolveCodexExecutable() ?? "codex", ["login"], buildCodexEnv()];
+  try {
+    await execFileAsync(cmd, args, { env, timeout: 180_000 });
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }

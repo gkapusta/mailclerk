@@ -525,6 +525,9 @@ export type Config = z.infer<typeof ConfigSchema>;
  */
 export type AgentRuntimeId = "claude" | "codex";
 
+/** Runtime assumed for agent events that carry no provider id (older traces). */
+export const DEFAULT_AGENT_RUNTIME: AgentRuntimeId = "claude";
+
 export function agentRuntimeForProvider(provider: LlmProvider): AgentRuntimeId {
   return provider === "codex-subscription" ? "codex" : "claude";
 }

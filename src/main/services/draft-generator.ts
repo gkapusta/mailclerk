@@ -3,7 +3,6 @@ import type { GmailClient } from "./gmail-client";
 import { CalendaringAgent } from "./calendaring-agent";
 import { quoteDisplayName } from "../utils/address-formatting";
 import {
-  DEFAULT_DRAFT_PROMPT,
   DRAFT_FORMAT_SUFFIX,
   type AnalysisResult,
   type DraftResult,

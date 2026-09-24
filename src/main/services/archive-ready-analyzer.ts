@@ -11,7 +11,12 @@ import {
 import { stripQuotedContent } from "./strip-quoted-content";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import { createLogger } from "./logger";
-import { askJev, withCustomRules, ARCHIVE_READY_QUESTION, type JevSettings } from "./jev-classifier";
+import {
+  askJev,
+  withCustomRules,
+  ARCHIVE_READY_QUESTION,
+  type JevSettings,
+} from "./jev-classifier";
 
 const log = createLogger("archive-ready");
 

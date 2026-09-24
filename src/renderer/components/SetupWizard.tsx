@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { type IpcResponse, DEFAULT_OLLAMA_MODEL } from "../../shared/types";
+import { type AiBackendStatus, type IpcResponse, type LlmProvider } from "../../shared/types";
 import { reconfigurePostHog } from "../services/posthog";
 
 interface SetupWizardProps {
@@ -27,12 +27,9 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
   const [googleClientId, setGoogleClientId] = useState("");
   const [googleClientSecret, setGoogleClientSecret] = useState("");
 
-  // API key inputs. Anthropic and Ollama Cloud are LLM providers — at least
-  // one is required. Exa is an optional search backend for sender lookup;
-  // pairing it with Ollama unlocks sender lookup without an Anthropic key.
-  const [apiKey, setApiKey] = useState("");
-  const [ollamaApiKey, setOllamaApiKey] = useState("");
-  const [exaApiKey, setExaApiKey] = useState("");
+  // AI backends: an OpenRouter key and/or the local Claude/Codex logins.
+  const [openrouterKey, setOpenrouterKey] = useState("");
+  const [backendStatus, setBackendStatus] = useState<AiBackendStatus | null>(null);
 
   // Extension auth state
   const [extensionAuths, setExtensionAuths] = useState<ExtensionAuthInfo[]>([]);
@@ -110,96 +107,72 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
     }
   };
 
-  const handleSaveApiKey = async () => {
-    const trimmedAnthropic = apiKey.trim();
-    const trimmedOllama = ollamaApiKey.trim();
-    const trimmedExa = exaApiKey.trim();
-    const hasAnthropic = trimmedAnthropic.length > 0;
-    const hasOllama = trimmedOllama.length > 0;
-    const hasExa = trimmedExa.length > 0;
+  const refreshBackendStatus = useCallback(async () => {
+    const result = (await window.api.settings.getAiBackendStatus()) as IpcResponse<AiBackendStatus>;
+    if (result.success) setBackendStatus(result.data);
+  }, []);
 
-    if (!hasAnthropic && !hasOllama) {
-      setError(
-        "Please enter an Anthropic or Ollama Cloud key (Exa alone is not enough — it needs an LLM to parse search results)",
-      );
+  useEffect(() => {
+    if (step === "apikey") void refreshBackendStatus();
+  }, [step, refreshBackendStatus]);
+
+  const handleSaveApiKey = async () => {
+    const key = openrouterKey.trim();
+    const hasClaude = Boolean(backendStatus?.claude.loggedIn);
+    const hasCodex = Boolean(backendStatus?.codex.loggedIn);
+    if (!key && !hasClaude && !hasCodex) {
+      setError("Add an OpenRouter key, or log in to Claude or Codex in a terminal and recheck.");
       return;
     }
 
     setIsLoading(true);
     setError(null);
-
     try {
-      // Validate each provided key independently before saving anything.
-      if (hasAnthropic) {
-        const validation = (await window.api.settings.validateApiKey(
-          trimmedAnthropic,
-        )) as IpcResponse<void>;
-        if (!validation.success) {
-          setError(`Anthropic key: ${validation.error ?? "invalid"}`);
-          return;
-        }
-      }
-      if (hasOllama) {
-        const validation = (await window.api.settings.validateOllamaKey(
-          trimmedOllama,
-        )) as IpcResponse<void>;
-        if (!validation.success) {
-          setError(`Ollama Cloud key: ${validation.error ?? "invalid"}`);
-          return;
-        }
-      }
-      // Exa key is not validated here — there's no free no-side-effect endpoint;
-      // any /search call costs a credit. A bad key surfaces fast at first lookup
-      // with a clear error message.
-
-      // Build the settings write. Two LLM-routing branches:
-      //   1. User provided Anthropic (with or without Ollama): keep schema
-      //      defaults (anthropic for all features). User can per-feature route
-      //      to Ollama later in Settings.
-      //   2. User provided ONLY Ollama (no Anthropic): all LLM features must
-      //      route to Ollama. Sender lookup is special — it needs either
-      //      Anthropic web_search OR an Exa key + an LLM. With Exa, route the
-      //      parsing LLM to Ollama; without, disable sender lookup entirely.
       const settings: Parameters<typeof window.api.settings.set>[0] = {};
-      if (hasAnthropic) {
-        settings.anthropicApiKey = trimmedAnthropic;
-      }
-      if (hasOllama) {
-        settings.ollamaCloud = {
-          apiKey: trimmedOllama,
-          defaultModel: DEFAULT_OLLAMA_MODEL,
-        };
-        if (!hasAnthropic) {
-          settings.featureProviders = {
-            analysis: "ollama-cloud",
-            drafts: "ollama-cloud",
-            refinement: "ollama-cloud",
-            calendaring: "ollama-cloud",
-            archiveReady: "ollama-cloud",
-            // Exa unlocks sender lookup on the Ollama-only path. Without it,
-            // pin to anthropic (so the saved value is valid) but disable the
-            // feature since there's no working search backend.
-            senderLookup: hasExa ? "ollama-cloud" : "anthropic",
-            agentDrafter: "ollama-cloud",
-            agentChat: "ollama-cloud",
-            styleInference: "ollama-cloud",
-          };
-          if (!hasExa) {
-            settings.enableSenderLookup = false;
-          }
+      if (key) {
+        const validation = (await window.api.settings.validateOpenRouterKey(
+          key,
+        )) as IpcResponse<void>;
+        if (!validation.success) {
+          setError(validation.error ?? "Invalid OpenRouter key");
+          return;
         }
+        settings.openrouterApiKey = key;
+      } else {
+        // No OpenRouter: every feature runs on whichever subscription is
+        // logged in (Claude preferred), and triage skips Jev.
+        const sub: LlmProvider = hasClaude ? "claude-subscription" : "codex-subscription";
+        settings.featureProviders = {
+          analysis: sub,
+          drafts: sub,
+          refinement: sub,
+          calendaring: sub,
+          archiveReady: sub,
+          senderLookup: sub,
+          agentDrafter: sub,
+          agentChat: sub,
+          styleInference: sub,
+        };
+        settings.classifier = { engine: "llm" };
       }
-      if (hasExa) {
-        // Providing an Exa key is an explicit choice to use the Exa search
-        // backend over Claude's bundled web_search. Flip the provider to "exa"
-        // so it actually takes effect — otherwise the saved key sits unused.
-        settings.exaApiKey = trimmedExa;
-        settings.senderLookupProvider = "exa";
+      if (key && !hasClaude) {
+        // Subscription defaults would fail without a Claude login; use OpenRouter.
+        settings.featureProviders = {
+          analysis: "openrouter",
+          drafts: "openrouter",
+          refinement: "openrouter",
+          calendaring: "openrouter",
+          archiveReady: "openrouter",
+          senderLookup: "openrouter",
+          agentDrafter: "openrouter",
+          agentChat: "openrouter",
+          styleInference: "openrouter",
+        };
       }
 
       const result = (await window.api.settings.set(settings)) as IpcResponse<void>;
       if (!result.success) {
-        setError(result.error ?? "Failed to save API key");
+        setError(result.error ?? "Failed to save AI settings");
         return;
       }
 
@@ -423,94 +396,56 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
           {step === "apikey" && (
             <>
               <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-                AI Provider
+                AI Backends
               </h2>
               <p className="text-gray-600 dark:text-gray-400 mb-6">
-                Exo uses AI to analyze your emails, generate drafts, and look up sender information.
-                At least one LLM provider (Anthropic or Ollama Cloud) is required; Exa is an
-                optional search backend that lets sender lookup work without Anthropic. Everything
-                here can be reconfigured later in Settings.
+                Exo runs AI on your Claude or Codex subscription (the logins of the{" "}
+                <code>claude</code> and <code>codex</code> CLIs on this Mac) and/or on OpenRouter.
+                OpenRouter also powers Jev, the fast triage classifier. Everything here can be
+                changed later in Settings.
               </p>
 
-              <div className="space-y-5 mb-6">
-                <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-4">
-                  <div className="flex items-baseline justify-between mb-2">
-                    <h3 className="font-medium text-gray-900 dark:text-gray-100">Anthropic</h3>
-                    <a
-                      href="https://console.anthropic.com/settings/keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
+              <div className="space-y-4 mb-6">
+                <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-4 text-sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="font-medium text-gray-900 dark:text-gray-100">Subscriptions</h3>
+                    <button
+                      type="button"
+                      onClick={() => void refreshBackendStatus()}
                       className="text-xs text-blue-600 dark:text-blue-400 underline hover:no-underline"
                     >
-                      console.anthropic.com
-                    </a>
+                      Recheck
+                    </button>
                   </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Required for sender lookup (web search). Default provider for all features.
+                  <p className="text-gray-700 dark:text-gray-300">
+                    Claude: {backendStatus ? backendStatus.claude.detail : "Checking…"}
                   </p>
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && !isLoading && handleSaveApiKey()}
-                    placeholder="sk-ant-api03-..."
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  />
+                  <p className="text-gray-700 dark:text-gray-300">
+                    Codex: {backendStatus ? backendStatus.codex.detail : "Checking…"}
+                  </p>
                 </div>
 
                 <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-4">
                   <div className="flex items-baseline justify-between mb-2">
-                    <h3 className="font-medium text-gray-900 dark:text-gray-100">Ollama Cloud</h3>
+                    <h3 className="font-medium text-gray-900 dark:text-gray-100">OpenRouter</h3>
                     <a
-                      href="https://ollama.com/settings/keys"
+                      href="https://openrouter.ai/settings/keys"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-xs text-blue-600 dark:text-blue-400 underline hover:no-underline"
                     >
-                      ollama.com
+                      openrouter.ai
                     </a>
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Open-source models. If only Ollama is provided, sender lookup is disabled unless
-                    you also add an Exa key below.
+                    Needed for Jev triage and the default sender lookup.
                   </p>
                   <input
                     type="password"
-                    value={ollamaApiKey}
-                    onChange={(e) => setOllamaApiKey(e.target.value)}
+                    value={openrouterKey}
+                    onChange={(e) => setOpenrouterKey(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && !isLoading && handleSaveApiKey()}
-                    placeholder="ollama-cloud-..."
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  />
-                </div>
-
-                <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-4">
-                  <div className="flex items-baseline justify-between mb-2">
-                    <h3 className="font-medium text-gray-900 dark:text-gray-100">
-                      Exa{" "}
-                      <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
-                        (optional)
-                      </span>
-                    </h3>
-                    <a
-                      href="https://dashboard.exa.ai/api-keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs text-blue-600 dark:text-blue-400 underline hover:no-underline"
-                    >
-                      dashboard.exa.ai
-                    </a>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Search backend for sender lookup. With Exa, sender lookup works without
-                    Anthropic — the parsing step uses whichever LLM you configured above.
-                  </p>
-                  <input
-                    type="password"
-                    value={exaApiKey}
-                    onChange={(e) => setExaApiKey(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && !isLoading && handleSaveApiKey()}
-                    placeholder="exa-..."
+                    placeholder="sk-or-..."
                     className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                 </div>
@@ -524,7 +459,7 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
 
               <button
                 onClick={handleSaveApiKey}
-                disabled={isLoading || (!apiKey.trim() && !ollamaApiKey.trim())}
+                disabled={isLoading}
                 className="w-full py-3 bg-blue-600 dark:bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
               >
                 {isLoading ? "Saving..." : "Continue"}

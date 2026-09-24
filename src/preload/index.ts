@@ -232,6 +232,8 @@ const api = {
     validateOpenRouterKey: (apiKey: string): Promise<unknown> =>
       ipcRenderer.invoke("settings:validate-openrouter-key", { apiKey }),
     getAiBackendStatus: (): Promise<unknown> => ipcRenderer.invoke("settings:ai-backend-status"),
+    loginAiBackend: (backend: "claude" | "codex"): Promise<unknown> =>
+      ipcRenderer.invoke("settings:ai-backend-login", { backend }),
     getPrompts: (): Promise<unknown> => ipcRenderer.invoke("settings:get-prompts"),
     setPrompts: (prompts: {
       analysisPrompt?: string;
@@ -910,8 +912,6 @@ const api = {
       ipcRenderer.invoke("agent:authenticate", { providerId }),
     getTrace: (taskId: string): Promise<unknown> =>
       ipcRenderer.invoke("agent:get-trace", { taskId }),
-    claudeAuthStatus: (): Promise<unknown> => ipcRenderer.invoke("agent:claude-auth-status"),
-    claudeLogin: (): Promise<unknown> => ipcRenderer.invoke("agent:claude-login"),
     onEvent: (callback: (data: unknown) => void): void => {
       ipcRenderer.on("agent:event", (_: Electron.IpcRendererEvent, data: unknown) =>
         callback(data),

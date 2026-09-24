@@ -204,7 +204,6 @@ function recordCall(
     return;
   }
 
-
   try {
     _insertStmt.run(
       randomUUID(),

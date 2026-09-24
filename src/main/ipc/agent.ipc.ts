@@ -1,5 +1,4 @@
 import { ipcMain } from "electron";
-import { execFile, execFileSync } from "child_process";
 import { agentCoordinator } from "../agents/agent-coordinator";
 import { authenticateProvider } from "../agents/private-providers-main";
 import { getAgentRoutes } from "./settings.ipc";
@@ -7,25 +6,6 @@ import { getAgentTrace } from "../db";
 import type { AgentContext } from "../agents/types";
 import type { ScopedAgentEvent } from "../agents/types";
 import type { IpcResponse } from "../../shared/types";
-
-/** Check if `claude` CLI is available on PATH. Cached after first check. */
-let claudeCliAvailable: boolean | null = null;
-function isClaudeCliAvailable(): boolean {
-  if (claudeCliAvailable !== null) return claudeCliAvailable;
-  try {
-    const env = { ...process.env };
-    delete env.CLAUDECODE;
-    execFileSync("claude", ["--version"], {
-      timeout: 5000,
-      stdio: "ignore",
-      env,
-    });
-    claudeCliAvailable = true;
-  } catch {
-    claudeCliAvailable = false;
-  }
-  return claudeCliAvailable;
-}
 
 export function registerAgentIpc(): void {
   ipcMain.handle(
@@ -126,63 +106,6 @@ export function registerAgentIpc(): void {
     },
   );
 
-  // Check if Claude CLI is available and whether it has stored OAuth credentials
-  ipcMain.handle(
-    "agent:claude-auth-status",
-    async (): Promise<
-      IpcResponse<{
-        cliAvailable: boolean;
-        authenticated: boolean;
-        email?: string;
-        authMethod?: string;
-      }>
-    > => {
-      try {
-        if (!isClaudeCliAvailable()) {
-          return { success: true, data: { cliAvailable: false, authenticated: false } };
-        }
-        const result = await new Promise<{
-          cliAvailable: boolean;
-          authenticated: boolean;
-          email?: string;
-          authMethod?: string;
-        }>((resolve) => {
-          // Strip CLAUDECODE env var to avoid "nested session" error
-          const env = { ...process.env };
-          delete env.CLAUDECODE;
-          execFile(
-            "claude",
-            ["auth", "status", "--json"],
-            { env, timeout: 10000 },
-            (error, stdout) => {
-              if (error) {
-                resolve({ cliAvailable: true, authenticated: false });
-                return;
-              }
-              try {
-                const parsed = JSON.parse(stdout.trim());
-                resolve({
-                  cliAvailable: true,
-                  authenticated: Boolean(parsed.loggedIn),
-                  email: parsed.email,
-                  authMethod: parsed.authMethod,
-                });
-              } catch {
-                resolve({ cliAvailable: true, authenticated: false });
-              }
-            },
-          );
-        });
-        return { success: true, data: result };
-      } catch (error) {
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
-        };
-      }
-    },
-  );
-
   // Load persisted agent trace events from DB (for viewing auto-draft traces after restart)
   ipcMain.handle(
     "agent:get-trace",
@@ -227,39 +150,6 @@ export function registerAgentIpc(): void {
         });
 
         return { success: true, data: { events: trimmedEvents } };
-      } catch (error) {
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
-        };
-      }
-    },
-  );
-
-  // Launch Claude Code OAuth login flow
-  ipcMain.handle(
-    "agent:claude-login",
-    async (): Promise<IpcResponse<{ success: boolean; error?: string }>> => {
-      try {
-        const result = await new Promise<{ success: boolean; error?: string }>((resolve) => {
-          const env = { ...process.env };
-          delete env.CLAUDECODE;
-          // `claude auth login` opens a browser for OAuth — wait for it to complete
-          const child = execFile(
-            "claude",
-            ["auth", "login"],
-            { env, timeout: 120000 },
-            (error, _stdout, stderr) => {
-              if (error) {
-                resolve({ success: false, error: stderr?.trim() || error.message });
-              } else {
-                resolve({ success: true });
-              }
-            },
-          );
-          child.stdin?.end();
-        });
-        return { success: true, data: result };
       } catch (error) {
         return {
           success: false,

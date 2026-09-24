@@ -49,7 +49,9 @@ export function flattenSystemPrompt(system: MessageCreateParamsNonStreaming["sys
     .join("\n\n");
 }
 
-function flattenContent(content: MessageCreateParamsNonStreaming["messages"][number]["content"]): string {
+function flattenContent(
+  content: MessageCreateParamsNonStreaming["messages"][number]["content"],
+): string {
   if (typeof content === "string") return content;
   return content
     .map((block) => (block.type === "text" ? block.text : ""))
@@ -146,7 +148,9 @@ export async function callClaudeSubscription(
 
     if (!result) throw new Error("Claude subscription call ended without a result");
     if (result.subtype !== "success") {
-      throw new Error(`Claude subscription call failed (${result.subtype}): ${result.errors.join("; ")}`);
+      throw new Error(
+        `Claude subscription call failed (${result.subtype}): ${result.errors.join("; ")}`,
+      );
     }
     if (result.is_error) throw new Error(`Claude subscription call failed: ${result.result}`);
 
@@ -188,7 +192,9 @@ export async function callCodexSubscription(
   // go first so they frame the request the same way a system prompt would.
   const system = flattenSystemPrompt(params.system);
   const userPrompt = flattenMessages(params.messages);
-  const prompt = system ? `<instructions>\n${system}\n</instructions>\n\n${userPrompt}` : userPrompt;
+  const prompt = system
+    ? `<instructions>\n${system}\n</instructions>\n\n${userPrompt}`
+    : userPrompt;
 
   const turn = await thread.run(prompt, { signal: options.signal });
   return {

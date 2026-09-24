@@ -1,10 +1,5 @@
 import { type z } from "zod";
-import type {
-  AgentRoutes,
-  McpServerConfig,
-  CliToolConfig,
-  LlmProvider,
-} from "../../shared/types";
+import type { AgentRoutes, McpServerConfig, CliToolConfig, LlmProvider } from "../../shared/types";
 
 // Re-export renderer-safe types from the shared module to maintain a single
 // source of truth across the IPC boundary.

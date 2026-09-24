@@ -21,7 +21,7 @@ import type {
   MemorySource,
 } from "../../shared/types";
 import { consolidateMemoryScopes } from "../services/draft-edit-learner";
-import { getConfig, getFeatureModelConfig } from "./settings.ipc";
+import { getFeatureModelConfig } from "./settings.ipc";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("memory-ipc");

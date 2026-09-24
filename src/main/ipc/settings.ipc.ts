@@ -27,7 +27,11 @@ import {
 import { resetAnalyzer } from "./analysis.ipc";
 import { resetArchiveReadyAnalyzer } from "./archive-ready.ipc";
 import { setOpenRouterApiKey, getUsageStats, getCallHistory } from "../services/llm-service";
-import { getAiBackendStatus, validateOpenRouterKey } from "../services/ai-backend-status";
+import {
+  getAiBackendStatus,
+  loginAiBackend,
+  validateOpenRouterKey,
+} from "../services/ai-backend-status";
 import { prefetchService } from "../services/prefetch-service";
 import { agentCoordinator } from "../agents/agent-coordinator";
 import {
@@ -238,6 +242,17 @@ export function registerSettingsIpc(): void {
   );
 
   ipcMain.handle(
+    "settings:ai-backend-login",
+    async (_, { backend }: { backend: unknown }): Promise<IpcResponse<void>> => {
+      if (backend !== "claude" && backend !== "codex") {
+        return { success: false, error: "Unknown backend" };
+      }
+      const error = await loginAiBackend(backend);
+      return error ? { success: false, error } : { success: true, data: undefined };
+    },
+  );
+
+  ipcMain.handle(
     "settings:ai-backend-status",
     async (): Promise<IpcResponse<Awaited<ReturnType<typeof getAiBackendStatus>>>> => {
       try {
@@ -286,7 +301,9 @@ export function registerSettingsIpc(): void {
 
       if ("openrouterApiKey" in config) {
         setOpenRouterApiKey(newConfig.openrouterApiKey);
-        agentCoordinator.updateConfig({ openrouterApiKey: newConfig.openrouterApiKey || undefined });
+        agentCoordinator.updateConfig({
+          openrouterApiKey: newConfig.openrouterApiKey || undefined,
+        });
       }
 
       // Propagate agent browser config changes

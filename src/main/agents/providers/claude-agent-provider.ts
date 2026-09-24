@@ -51,16 +51,8 @@ export class ClaudeAgentProvider implements AgentProvider {
   }
 
   async *run(params: AgentRunParams): AsyncGenerator<AgentEvent, AgentRunResult, void> {
-    const {
-      taskId,
-      prompt,
-      context,
-      tools,
-      toolExecutor,
-      signal,
-      routes,
-      recordSessionStart,
-    } = params;
+    const { taskId, prompt, context, tools, toolExecutor, signal, routes, recordSessionStart } =
+      params;
     const route = (routes ?? this.frameworkConfig.routes).claude;
 
     yield { type: "state", state: "running" };

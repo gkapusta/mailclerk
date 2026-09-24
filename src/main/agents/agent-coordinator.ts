@@ -410,9 +410,7 @@ export class AgentCoordinator {
     port1.start();
 
     // Send the run command with port2 to the worker
-    worker.postMessage({ type: "run", taskId, providerIds, prompt, context, routes }, [
-      port2,
-    ]);
+    worker.postMessage({ type: "run", taskId, providerIds, prompt, context, routes }, [port2]);
   }
 
   /**
