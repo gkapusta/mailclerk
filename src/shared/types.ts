@@ -41,9 +41,123 @@ export const EmailSearchResultSchema = z.object({
 export type EmailSearchResult = z.infer<typeof EmailSearchResultSchema>;
 
 // Analysis result from Claude
+// Triage categories (app-only labels). The descriptions are the criteria Jev
+// and the fallback LLM classify against — Jev reads them literally, so they
+// state concrete conditions rather than vibes.
+export const EMAIL_CATEGORIES = [
+  {
+    id: "needs_reply",
+    label: "Needs Reply",
+    description: "Someone asks the user a question or expects the user to write back",
+  },
+  {
+    id: "action_required",
+    label: "Action Required",
+    description:
+      "The user must do a task outside replying: approve, sign, pay, review a document, send an invite",
+  },
+  {
+    id: "waiting_on",
+    label: "Waiting On",
+    description:
+      "The user sent the latest message or asked for something, and is waiting for someone else",
+  },
+  {
+    id: "fyi",
+    label: "FYI",
+    description:
+      "Informational only: announcements, status updates, automated notifications (CI, alerts, shipping, security, social), CC'd threads",
+  },
+  {
+    id: "newsletter",
+    label: "Newsletter",
+    description:
+      "Bulk content or marketing sent to many recipients, usually with an unsubscribe link",
+  },
+  {
+    id: "receipt",
+    label: "Receipt",
+    description: "Receipts, invoices, order confirmations, payment and subscription notices",
+  },
+  {
+    id: "calendar",
+    label: "Calendar",
+    description: "Calendar invitations, updates, cancellations and meeting-scheduling notices",
+  },
+  {
+    id: "cold_outreach",
+    label: "Cold Outreach",
+    description:
+      "Unsolicited sales, recruiting or partnership pitches from someone the user has no relationship with",
+  },
+] as const;
+
+export const EmailCategorySchema = z.enum([
+  "needs_reply",
+  "action_required",
+  "waiting_on",
+  "fyi",
+  "newsletter",
+  "receipt",
+  "calendar",
+  "cold_outreach",
+]);
+export type EmailCategory = z.infer<typeof EmailCategorySchema>;
+
+export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = Object.fromEntries(
+  EMAIL_CATEGORIES.map((c) => [c.id, c.label]),
+) as Record<EmailCategory, string>;
+
+// Independent yes/no facts, asked alongside the category (an email can have several).
+export const EMAIL_TAGS = [
+  {
+    id: "has_deadline",
+    label: "Deadline",
+    question: "Does the message state a deadline or due date for the user?",
+  },
+  {
+    id: "asks_for_decision",
+    label: "Decision",
+    question: "Does the message ask the user to make a decision or give approval?",
+  },
+  {
+    id: "involves_money",
+    label: "Money",
+    question: "Is the message about a payment, invoice, price, budget or other money matter?",
+  },
+  {
+    id: "has_attachment_to_review",
+    label: "Review",
+    question: "Does the message ask the user to review an attached or linked document?",
+  },
+] as const;
+
+export const EmailTagSchema = z.enum([
+  "has_deadline",
+  "asks_for_decision",
+  "involves_money",
+  "has_attachment_to_review",
+]);
+export type EmailTag = z.infer<typeof EmailTagSchema>;
+
+export const URGENCY_LEVELS = ["Low", "Normal", "High", "Urgent"] as const;
+
+export const ClassificationSchema = z.object({
+  category: EmailCategorySchema,
+  /** Jev's normalized confidence in the category (0–1); null when an LLM or the user decided. */
+  confidence: z.number().nullable(),
+  probabilities: z.record(z.string(), z.number()).optional(),
+  /** Index into URGENCY_LEVELS, probability-weighted (may fall between levels). */
+  urgency: z.number().nullable(),
+  tags: z.array(EmailTagSchema),
+  decidedBy: z.enum(["jev", "llm", "user"]),
+});
+export type Classification = z.infer<typeof ClassificationSchema>;
+
 export const AnalysisResultSchema = z.object({
   needs_reply: z.boolean(),
   reason: z.string(),
+  classification: ClassificationSchema.optional(),
 });
 
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
@@ -443,6 +557,9 @@ export const ClassifierConfigSchema = z.object({
   jevModel: z.string().default(DEFAULT_JEV_MODEL),
   yesThreshold: z.number().min(0.5).max(1).default(0.85),
   noThreshold: z.number().min(0).max(0.5).default(0.15),
+  // Jev's category confidence below this sends its top candidates to the LLM.
+  // 0.6 ≈ a 65% top pick across 8 categories.
+  categoryConfidence: z.number().min(0).max(1).default(0.6),
 });
 export type ClassifierConfig = z.infer<typeof ClassifierConfigSchema>;
 
@@ -572,6 +689,7 @@ export type DashboardEmail = {
     needsReply: boolean;
     reason: string;
     analyzedAt: number;
+    classification?: Classification;
   };
   draft?: {
     body: string;
@@ -811,8 +929,9 @@ export type Snippet = z.infer<typeof SnippetSchema>;
 // - "to": matches recipient email/name (supports wildcards)
 // - "subject": matches subject line (supports wildcards)
 // - "label": matches Gmail label ID exactly
+// - "category": matches the triage category id (e.g. "newsletter")
 export const SplitConditionSchema = z.object({
-  type: z.enum(["from", "to", "subject", "label", "has_attachment"]),
+  type: z.enum(["from", "to", "subject", "label", "has_attachment", "category"]),
   value: z.string(),
   negate: z.boolean().optional(),
 });

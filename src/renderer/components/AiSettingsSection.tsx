@@ -338,6 +338,34 @@ export function AiSettingsSection({ config }: { config: Config }) {
                   className={`w-20 ${inputClass}`}
                 />
               </div>
+              <div className="flex items-center gap-3">
+                <label
+                  htmlFor="category-confidence"
+                  className="text-sm font-medium w-44 text-gray-700 dark:text-gray-300"
+                >
+                  Category confidence
+                </label>
+                <input
+                  id="category-confidence"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={form.classifier.categoryConfidence}
+                  onChange={(e) =>
+                    update({
+                      classifier: {
+                        ...form.classifier,
+                        categoryConfidence: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className={`w-20 ${inputClass}`}
+                />
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  Below this, the Email Analysis model picks from Jev&apos;s top 3 categories
+                </span>
+              </div>
               {jevNeedsKey && (
                 <p className="text-xs text-amber-600 dark:text-amber-400">
                   Jev needs an OpenRouter key. Without one, triage uses the LLM only.

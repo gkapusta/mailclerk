@@ -1,5 +1,51 @@
 import { useState, useEffect } from "react";
-import type { DashboardEmail } from "../../shared/types";
+import {
+  EMAIL_CATEGORIES,
+  EmailCategorySchema,
+  type Classification,
+  type DashboardEmail,
+} from "../../shared/types";
+import { useAppStore } from "../store";
+import { CategoryBadge } from "./CategoryBadge";
+
+/** Category chip with a picker; a change is saved as the user's correction. */
+function CategoryPicker({ email }: { email: DashboardEmail }) {
+  const updateEmail = useAppStore((s) => s.updateEmail);
+  const classification = email.analysis?.classification;
+  if (!classification || !email.analysis) return null;
+  const analysis = email.analysis;
+
+  const onChange = async (value: string) => {
+    const category = EmailCategorySchema.safeParse(value);
+    if (!category.success || category.data === classification.category) return;
+    const result = (await window.api.analysis.setCategory(email.id, category.data)) as {
+      success: boolean;
+      data?: Classification;
+    };
+    if (result.success && result.data) {
+      updateEmail(email.id, { analysis: { ...analysis, classification: result.data } });
+    }
+  };
+
+  return (
+    <span className="relative inline-flex items-center">
+      <CategoryBadge classification={classification} className="text-xs px-2 py-0.5" />
+      {/* Invisible native select over the chip: keyboard- and screen-reader-friendly. */}
+      <select
+        aria-label="Category"
+        value={classification.category}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 opacity-0 cursor-pointer"
+      >
+        {EMAIL_CATEGORIES.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
 
 // Binary classification options: Priority (needs reply) vs Other.
 const OPTIONS = [
@@ -73,6 +119,7 @@ export function AnalysisPrioritySection({
           >
             {analysis.needsReply ? "Priority" : "Other"}
           </span>
+          <CategoryPicker email={email} />
           <span className="text-gray-300 dark:text-gray-600">·</span>
           <span className="text-gray-400 dark:text-gray-500 flex-1">{analysis.reason}</span>
           <button

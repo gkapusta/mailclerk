@@ -147,7 +147,12 @@ export async function generateDraftForEmail(
       jevSettingsFrom(getClassifierConfig()),
     );
     const analysisResult = await analyzer.analyze(emailForDraft);
-    saveAnalysis(emailId, analysisResult.needs_reply, analysisResult.reason);
+    saveAnalysis(
+      emailId,
+      analysisResult.needs_reply,
+      analysisResult.reason,
+      analysisResult.classification,
+    );
     email.analysis = {
       needsReply: analysisResult.needs_reply,
       reason: analysisResult.reason,

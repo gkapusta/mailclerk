@@ -3,8 +3,12 @@ import {
   AnalysisResultSchema,
   ANALYSIS_JSON_FORMAT,
   DEFAULT_ANALYSIS_PROMPT,
+  EMAIL_CATEGORIES,
+  EmailCategorySchema,
   type AnalysisResult,
+  type Classification,
   type Email,
+  type EmailCategory,
   type LlmProvider,
 } from "../../shared/types";
 import { stripQuotedContent } from "./strip-quoted-content";
@@ -12,12 +16,11 @@ import { stripJsonFences } from "../../shared/strip-json-fences";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import { createLogger } from "./logger";
 import {
-  askJev,
   extractAddress,
   headerContainsAddress,
-  withCustomRules,
-  NEEDS_REPLY_QUESTION,
+  triageWithJev,
   type JevSettings,
+  type TriageAnswers,
 } from "./jev-classifier";
 
 const log = createLogger("analyzer");
@@ -171,46 +174,146 @@ export class EmailAnalyzer {
   }
 
   async analyze(email: Email, userEmail?: string, accountId?: string): Promise<AnalysisResult> {
-    let escalationNote = "";
+    let triage: TriageAnswers | null = null;
+    let jevNote = "";
     if (this.jev) {
       try {
-        const decision = await this.askJev(this.jev, email, userEmail, accountId);
-        const pct = Math.round(decision.p * 100);
-        if (decision.outcome === "yes") {
-          return { needs_reply: true, reason: `Jev: needs a reply (${pct}% likely)` };
-        }
-        if (decision.outcome === "no") {
-          return { needs_reply: false, reason: `Jev: no reply needed (${100 - pct}% likely)` };
-        }
-        escalationNote = ` [Jev unsure: ${pct}% needs reply]`;
+        triage = await this.triageWithJev(this.jev, email, userEmail, accountId);
       } catch {
-        // Jev unavailable: the LLM decides alone. askJev already logged and recorded it.
-        escalationNote = " [Jev unavailable]";
+        // Jev unavailable: the LLM decides alone. runJev already logged and recorded it.
+        jevNote = " [Jev unavailable]";
       }
     }
-    const result = await this.analyzeWithLlm(email, userEmail, accountId);
-    return escalationNote ? { ...result, reason: result.reason + escalationNote } : result;
+
+    // Needs-reply: a confident Jev answer is final; otherwise the LLM prompt decides.
+    let needsReply: { needs_reply: boolean; reason: string };
+    const decision = triage?.needsReply;
+    const pct = decision ? Math.round(decision.p * 100) : 0;
+    if (decision?.outcome === "yes") {
+      needsReply = { needs_reply: true, reason: `Jev: needs a reply (${pct}% likely)` };
+    } else if (decision?.outcome === "no") {
+      needsReply = { needs_reply: false, reason: `Jev: no reply needed (${100 - pct}% likely)` };
+    } else {
+      const llm = await this.analyzeWithLlm(email, userEmail, accountId);
+      const note = decision ? ` [Jev unsure: ${pct}% needs reply]` : jevNote;
+      needsReply = { needs_reply: llm.needs_reply, reason: llm.reason + note };
+    }
+
+    const classification = await this.classify(email, triage);
+    return classification ? { ...needsReply, classification } : needsReply;
   }
 
-  private async askJev(
+  /**
+   * Category only, for emails analyzed before categories existed. Leaves the
+   * needs-reply decision alone so backfilling can't flip it (and re-trigger
+   * auto-drafts).
+   */
+  async classifyOnly(
+    email: Email,
+    userEmail?: string,
+    accountId?: string,
+  ): Promise<Classification | undefined> {
+    let triage: TriageAnswers | null = null;
+    if (this.jev) {
+      try {
+        triage = await this.triageWithJev(this.jev, email, userEmail, accountId);
+      } catch {
+        // Fall through to the LLM pick.
+      }
+    }
+    return this.classify(email, triage);
+  }
+
+  /**
+   * Category: Jev's pick when it is confident; otherwise the LLM chooses among
+   * Jev's top three (or all categories when Jev didn't run). Failure leaves the
+   * email uncategorized so the next prefetch pass retries it.
+   */
+  private async classify(
+    email: Email,
+    triage: TriageAnswers | null,
+  ): Promise<Classification | undefined> {
+    const fromJev = {
+      urgency: triage?.urgency ?? null,
+      tags: triage?.tags ?? [],
+      probabilities: triage?.category.probabilities,
+    };
+    if (triage && this.jev && triage.category.confidence >= this.jev.categoryConfidence) {
+      return {
+        ...fromJev,
+        category: triage.category.choice,
+        confidence: triage.category.confidence,
+        decidedBy: "jev",
+      };
+    }
+    const candidates = triage ? triage.category.ranked.slice(0, 3) : undefined;
+    try {
+      const category = await this.pickCategoryWithLlm(email, candidates);
+      return { ...fromJev, category, confidence: null, decidedBy: "llm" };
+    } catch (err) {
+      log.warn({ err, emailId: email.id }, "Category fallback failed");
+      return undefined;
+    }
+  }
+
+  private async pickCategoryWithLlm(
+    email: Email,
+    candidates: EmailCategory[] | undefined,
+  ): Promise<EmailCategory> {
+    const options = EMAIL_CATEGORIES.filter((c) => !candidates || candidates.includes(c.id));
+    const response = await createMessage(
+      {
+        model: this.model,
+        max_tokens: 50,
+        system: `You sort emails into categories. Pick exactly one category for the email.
+
+CATEGORIES:
+${options.map((c) => `- ${c.id}: ${c.description}`).join("\n")}
+
+Respond with ONLY the category id, nothing else.`,
+        messages: [
+          {
+            role: "user",
+            content: `${UNTRUSTED_DATA_INSTRUCTION}
+
+${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.subject}\n\n${this.formatEmailForAnalysis(email)}`)}`,
+          },
+        ],
+      },
+      { caller: "email-analyzer-category", emailId: email.id, provider: this.provider },
+    );
+    const block = response.content.find((b) => b.type === "text");
+    const text = block?.type === "text" ? block.text : "";
+    const id = text.trim().replace(/^[`"'\s]+|[`"'.\s]+$/g, "");
+    const parsed = EmailCategorySchema.safeParse(id);
+    if (parsed.success && options.some((o) => o.id === parsed.data)) return parsed.data;
+    // Unparseable answer: Jev's top pick is still the best guess we have.
+    if (candidates?.[0]) return candidates[0];
+    throw new Error(`Unrecognized category from LLM: ${text.slice(0, 40)}`);
+  }
+
+  private async triageWithJev(
     settings: JevSettings,
     email: Email,
     userEmail: string | undefined,
     accountId: string | undefined,
-  ) {
+  ): Promise<TriageAnswers> {
     const senderEmail = extractAddress(email.from);
     let senderNotes = "";
+    let senderHistory: Array<{ subject: string; category: EmailCategory; setByUser: boolean }> = [];
     if (accountId) {
       const buildCtx = await getBuildAnalysisMemoryContext();
       senderNotes = buildCtx(senderEmail, accountId).trim();
+      const { getSenderCategoryHistory } = await import("../db");
+      senderHistory = getSenderCategoryHistory(senderEmail, accountId, email.id);
     }
     const user = userEmail?.toLowerCase();
-    return askJev({
+    return triageWithJev({
       settings,
       caller: "email-analyzer-jev",
       emailId: email.id,
       accountId,
-      question: withCustomRules(NEEDS_REPLY_QUESTION, this.customPrompt),
+      customRules: this.customPrompt,
       state: {
         user_email: user ?? null,
         sent_by_user: user ? senderEmail === user : false,
@@ -223,6 +326,17 @@ export class EmailAnalyzer {
           body: this.formatEmailForAnalysis(email),
         },
         ...(senderNotes ? { user_preferences: senderNotes } : {}),
+        // Past categories of this sender; entries set_by_user are the user's
+        // own corrections and should weigh most.
+        ...(senderHistory.length
+          ? {
+              sender_history: senderHistory.map((h) => ({
+                subject: h.subject,
+                category: h.category,
+                set_by_user: h.setByUser,
+              })),
+            }
+          : {}),
       },
     });
   }

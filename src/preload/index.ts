@@ -34,6 +34,8 @@ const api = {
       ipcRenderer.invoke("analysis:analyze", { emailId }),
     analyzeBatch: (emailIds: string[]): Promise<unknown> =>
       ipcRenderer.invoke("analysis:analyze-batch", { emailIds }),
+    setCategory: (emailId: string, category: string): Promise<unknown> =>
+      ipcRenderer.invoke("analysis:set-category", { emailId, category }),
     overridePriority: (
       emailId: string,
       newNeedsReply: boolean,

@@ -15,7 +15,10 @@ import type {
   MemoryType,
   DraftMemory,
   SendAsAlias,
+  Classification,
+  EmailCategory,
 } from "../../shared/types";
+import { ClassificationSchema } from "../../shared/types";
 import { createLogger } from "../services/logger";
 import { parseAutoDraftTaskId, AUTO_DRAFT_TASK_ID_LIKE_PATTERN } from "../agents/task-id";
 import { runMigrations } from "./migrations";
@@ -355,7 +358,7 @@ export function getEmail(emailId: string): DashboardEmail | null {
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", e.body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
     LEFT JOIN analyses a ON e.id = a.email_id
@@ -380,7 +383,7 @@ export function getAllEmails(accountId?: string): DashboardEmail[] {
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
     LEFT JOIN analyses a ON e.id = a.email_id
@@ -425,7 +428,7 @@ export function getInboxEmails(accountId?: string): DashboardEmail[] {
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode`;
   const fromJoins = `
     FROM emails e
@@ -512,7 +515,7 @@ export function getSentEmails(accountId: string): DashboardEmail[] {
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
     LEFT JOIN analyses a ON e.id = a.email_id
@@ -544,7 +547,7 @@ export function getEmailsByThread(threadId: string, accountId?: string): Dashboa
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", e.body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
     LEFT JOIN analyses a ON e.id = a.email_id
@@ -580,7 +583,7 @@ export function getEmailsByIds(
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", ${includeBody ? "e.body" : "'' AS body"}, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
       e.message_id as messageId, e.in_reply_to as inReplyTo,
-      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt,
+      a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
     LEFT JOIN analyses a ON e.id = a.email_id
@@ -937,10 +940,12 @@ function rowToDashboardEmail(row: Record<string, unknown>): DashboardEmail {
   };
 
   if (row.analyzedAt != null) {
+    const classification = parseClassification(row.classificationJson);
     email.analysis = {
       needsReply: Boolean(row.needsReply),
       reason: row.reason as string,
       analyzedAt: row.analyzedAt as number,
+      ...(classification ? { classification } : {}),
     };
   }
 
@@ -993,14 +998,113 @@ function rowToDashboardEmail(row: Record<string, unknown>): DashboardEmail {
   return email;
 }
 
+function parseClassification(value: unknown): Classification | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed = ClassificationSchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Analysis operations
-export function saveAnalysis(emailId: string, needsReply: boolean, reason: string): void {
+
+/**
+ * Upsert an analysis. Without `classification` the stored one is kept, so a
+ * needs-reply override doesn't wipe the email's category.
+ */
+export function saveAnalysis(
+  emailId: string,
+  needsReply: boolean,
+  reason: string,
+  classification?: Classification,
+): void {
   const db = getDatabase();
-  const stmt = db.prepare(`
-    INSERT OR REPLACE INTO analyses (email_id, needs_reply, reason, analyzed_at)
-    VALUES (?, ?, ?, ?)
-  `);
-  stmt.run(emailId, needsReply ? 1 : 0, reason, Date.now());
+  db.prepare(
+    `INSERT INTO analyses (email_id, needs_reply, reason, analyzed_at, classification)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(email_id) DO UPDATE SET
+       needs_reply = excluded.needs_reply,
+       reason = excluded.reason,
+       analyzed_at = excluded.analyzed_at,
+       classification = COALESCE(excluded.classification, analyses.classification)`,
+  ).run(
+    emailId,
+    needsReply ? 1 : 0,
+    reason,
+    Date.now(),
+    classification ? JSON.stringify(classification) : null,
+  );
+}
+
+/** Store a computed classification without touching the needs-reply decision. */
+export function setClassification(emailId: string, classification: Classification): void {
+  getDatabase()
+    .prepare("UPDATE analyses SET classification = ? WHERE email_id = ?")
+    .run(JSON.stringify(classification), emailId);
+}
+
+/** Record the user's category choice; returns the updated classification, or null if unanalyzed. */
+export function setCategoryOverride(
+  emailId: string,
+  category: EmailCategory,
+): Classification | null {
+  const db = getDatabase();
+  const row = db.prepare("SELECT classification FROM analyses WHERE email_id = ?").get(emailId) as
+    | { classification: string | null }
+    | undefined;
+  if (!row) return null;
+  const previous = parseClassification(row.classification);
+  const next: Classification = {
+    category,
+    confidence: null,
+    urgency: previous?.urgency ?? null,
+    tags: previous?.tags ?? [],
+    decidedBy: "user",
+  };
+  db.prepare("UPDATE analyses SET classification = ? WHERE email_id = ?").run(
+    JSON.stringify(next),
+    emailId,
+  );
+  return next;
+}
+
+/**
+ * Categories of this sender's recent emails, newest first — the classifier's
+ * only way to learn from corrections (Jev has no per-account training).
+ */
+export function getSenderCategoryHistory(
+  senderEmail: string,
+  accountId: string,
+  excludeEmailId: string,
+  limit = 5,
+): Array<{ subject: string; category: EmailCategory; setByUser: boolean }> {
+  const db = getDatabase();
+  const rows = db
+    .prepare(
+      `SELECT e.subject, a.classification
+       FROM analyses a JOIN emails e ON e.id = a.email_id
+       WHERE e.account_id = ? AND e.id != ? AND a.classification IS NOT NULL
+         AND instr(lower(e.from_address), ?) > 0
+       ORDER BY e.date DESC LIMIT ?`,
+    )
+    .all(accountId, excludeEmailId, senderEmail.toLowerCase(), limit * 3) as Array<{
+    subject: string;
+    classification: string;
+  }>;
+  const history: Array<{ subject: string; category: EmailCategory; setByUser: boolean }> = [];
+  for (const row of rows) {
+    const c = parseClassification(row.classification);
+    if (c)
+      history.push({
+        subject: row.subject,
+        category: c.category,
+        setByUser: c.decidedBy === "user",
+      });
+  }
+  // Corrections carry the most signal; keep them ahead of automatic labels.
+  return history.sort((a, b) => Number(b.setByUser) - Number(a.setByUser)).slice(0, limit);
 }
 
 // Draft operations

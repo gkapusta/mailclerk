@@ -11,9 +11,24 @@
  * whether the user is only CC'd — are computed here and passed as named
  * fields, and the state carries only what the question needs.
  */
-import { TypeSafeClient, type NoulQuestion, type EntryType } from "@typesafe-ai/sdk";
+import {
+  TypeSafeClient,
+  type ChoiceQuestion,
+  type EntryType,
+  type NoulQuestion,
+  type Questions,
+  type ScoreQuestion,
+} from "@typesafe-ai/sdk";
 import { z } from "zod";
-import { OPENROUTER_BASE_URL, type ClassifierConfig } from "../../shared/types";
+import {
+  EMAIL_CATEGORIES,
+  EMAIL_TAGS,
+  EmailCategorySchema,
+  OPENROUTER_BASE_URL,
+  type ClassifierConfig,
+  type EmailCategory,
+  type EmailTag,
+} from "../../shared/types";
 import { getOpenRouterApiKey, recordExternalCall } from "./llm-service";
 import { createLogger } from "./logger";
 
@@ -28,6 +43,7 @@ export interface JevSettings {
   model: string;
   yesThreshold: number;
   noThreshold: number;
+  categoryConfidence: number;
 }
 
 /** Jev settings when the classifier should run, or null when triage goes straight to the LLM. */
@@ -37,6 +53,7 @@ export function jevSettingsFrom(config: ClassifierConfig): JevSettings | null {
     model: config.jevModel,
     yesThreshold: config.yesThreshold,
     noThreshold: config.noThreshold,
+    categoryConfidence: config.categoryConfidence,
   };
 }
 
@@ -75,15 +92,28 @@ export function decide(p: number, settings: JevSettings, model: string): JevDeci
   return { outcome: "unsure", p, model };
 }
 
-/** Ask one yes/no question about `state`. Throws on transport/API errors. */
-export async function askJev(args: {
+const NoulAnswerSchema = z.object({ type: z.literal("noul"), noul: z.number() });
+const ChoiceAnswerSchema = z.object({
+  type: z.literal("choice"),
+  choice: z.string(),
+  confidence: z.number(),
+  probabilities: z.record(z.string(), z.number()),
+});
+const ScoreAnswerSchema = z.object({ type: z.literal("score"), score: z.number() });
+
+/**
+ * One System One call with any number of questions (Jev reads the state once
+ * and answers them in parallel). Returns raw answers keyed like `questions`.
+ * Throws on transport/API errors; records the call either way.
+ */
+async function runJev(args: {
   settings: JevSettings;
   state: EntryType;
-  question: NoulQuestion;
+  questions: Questions;
   caller: string;
   emailId?: string;
   accountId?: string;
-}): Promise<JevDecision> {
+}): Promise<{ model: string; answers: Record<string, unknown> }> {
   const apiKey = getOpenRouterApiKey();
   if (!apiKey) throw new Error("OpenRouter API key not configured");
 
@@ -92,7 +122,7 @@ export async function askJev(args: {
     const result = await getClient(apiKey).systemOne({
       model: args.settings.model,
       state: args.state,
-      questions: { answer: args.question },
+      questions: args.questions,
     });
     const usage = UsageWithCostSchema.parse(result.usage);
     recordExternalCall({
@@ -107,7 +137,7 @@ export async function askJev(args: {
       emailId: args.emailId,
       accountId: args.accountId,
     });
-    return decide(result.answers.answer.noul, args.settings, result.model);
+    return { model: result.model, answers: result.answers };
   } catch (error) {
     recordExternalCall({
       model: args.settings.model,
@@ -125,6 +155,104 @@ export async function askJev(args: {
     log.warn({ err: error, caller: args.caller }, "Jev call failed");
     throw error;
   }
+}
+
+/** Ask one yes/no question about `state`. Throws on transport/API errors. */
+export async function askJev(args: {
+  settings: JevSettings;
+  state: EntryType;
+  question: NoulQuestion;
+  caller: string;
+  emailId?: string;
+  accountId?: string;
+}): Promise<JevDecision> {
+  const { model, answers } = await runJev({ ...args, questions: { answer: args.question } });
+  return decide(NoulAnswerSchema.parse(answers.answer).noul, args.settings, model);
+}
+
+export interface TriageAnswers {
+  needsReply: JevDecision;
+  category: {
+    choice: EmailCategory;
+    confidence: number;
+    probabilities: Partial<Record<EmailCategory, number>>;
+    /** Categories ordered by probability, highest first. */
+    ranked: EmailCategory[];
+  };
+  urgency: number;
+  tags: EmailTag[];
+}
+
+const CATEGORY_QUESTION: ChoiceQuestion = {
+  type: "choice",
+  instructions:
+    "Which category best describes `message` from the point of view of the user at `user_email`?",
+  criteria: Object.fromEntries(EMAIL_CATEGORIES.map((c) => [c.id, c.description])),
+};
+
+const URGENCY_QUESTION: ScoreQuestion = {
+  type: "score",
+  instructions: "How urgent is `message` for the user at `user_email`?",
+  criteria: [
+    "Low: can wait a week or more, or needs nothing from the user",
+    "Normal: should be handled in the next few days",
+    "High: should be handled today",
+    "Urgent: needs the user right now; something is blocked or time-critical",
+  ],
+};
+
+/** Tags are low-stakes hints, so a plain majority is enough. */
+const TAG_THRESHOLD = 0.5;
+
+/**
+ * Full triage in one Jev call: needs-reply (noul), category (choice),
+ * urgency (score) and each tag (noul). A customized analysis prompt applies to
+ * the needs-reply and category questions.
+ */
+export async function triageWithJev(args: {
+  settings: JevSettings;
+  state: EntryType;
+  customRules: string | null;
+  caller: string;
+  emailId?: string;
+  accountId?: string;
+}): Promise<TriageAnswers> {
+  const questions: Questions = {
+    needs_reply: withCustomRules(NEEDS_REPLY_QUESTION, args.customRules),
+    category: withCustomRules(CATEGORY_QUESTION, args.customRules),
+    urgency: URGENCY_QUESTION,
+    ...Object.fromEntries(
+      EMAIL_TAGS.map((t) => [
+        `tag_${t.id}`,
+        { type: "noul", instructions: t.question } satisfies NoulQuestion,
+      ]),
+    ),
+  };
+  const { model, answers } = await runJev({ ...args, questions });
+
+  const category = ChoiceAnswerSchema.parse(answers.category);
+  const probabilities: Partial<Record<EmailCategory, number>> = {};
+  for (const [id, p] of Object.entries(category.probabilities)) {
+    const parsed = EmailCategorySchema.safeParse(id);
+    if (parsed.success) probabilities[parsed.data] = p;
+  }
+  const ranked = (Object.keys(probabilities) as EmailCategory[]).sort(
+    (a, b) => (probabilities[b] ?? 0) - (probabilities[a] ?? 0),
+  );
+
+  return {
+    needsReply: decide(NoulAnswerSchema.parse(answers.needs_reply).noul, args.settings, model),
+    category: {
+      choice: EmailCategorySchema.parse(category.choice),
+      confidence: category.confidence,
+      probabilities,
+      ranked,
+    },
+    urgency: ScoreAnswerSchema.parse(answers.urgency).score,
+    tags: EMAIL_TAGS.filter(
+      (t) => NoulAnswerSchema.parse(answers[`tag_${t.id}`]).noul >= TAG_THRESHOLD,
+    ).map((t) => t.id),
+  };
 }
 
 /** Plain email address from a "Name <addr>" header value, lowercased. */
@@ -191,7 +319,10 @@ export const ARCHIVE_READY_QUESTION: NoulQuestion = {
  * literally, so the custom text goes in its own named field rather than being
  * merged into the question.
  */
-export function withCustomRules(question: NoulQuestion, customRules: string | null): NoulQuestion {
+export function withCustomRules<Q extends NoulQuestion | ChoiceQuestion>(
+  question: Q,
+  customRules: string | null,
+): Q {
   if (!customRules) return question;
   return {
     ...question,

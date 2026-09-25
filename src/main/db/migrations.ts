@@ -454,6 +454,19 @@ export const NUMBERED_MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 10,
+    name: "add_analysis_classification",
+    up: (db) => {
+      const analysesExist = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'analyses'").get();
+      if (!analysesExist) return;
+      // Fresh databases already have the column from SCHEMA.
+      const columns = db.prepare("PRAGMA table_info(analyses)").all() as Array<{ name: string }>;
+      if (columns.some((c) => c.name === "classification")) return;
+      // JSON-encoded Classification (category, probabilities, tags, urgency, decidedBy).
+      db.exec("ALTER TABLE analyses ADD COLUMN classification TEXT");
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

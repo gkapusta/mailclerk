@@ -1,6 +1,11 @@
 import { useState, useEffect } from "react";
 import { useAppStore } from "../store";
-import type { InboxSplit, SplitCondition } from "../../shared/types";
+import {
+  EMAIL_CATEGORIES,
+  SplitConditionSchema,
+  type InboxSplit,
+  type SplitCondition,
+} from "../../shared/types";
 
 const CONDITION_TYPES = [
   { value: "from", label: "From", placeholder: "e.g., *@company.com or john@" },
@@ -8,6 +13,7 @@ const CONDITION_TYPES = [
   { value: "subject", label: "Subject", placeholder: "e.g., *urgent* or [JIRA]*" },
   { value: "label", label: "Label", placeholder: "e.g., STARRED, IMPORTANT" },
   { value: "has_attachment", label: "Attachment", placeholder: "e.g., *.ics, *.pdf" },
+  { value: "category", label: "Category", placeholder: "" },
 ] as const;
 
 interface ConditionEditorProps {
@@ -23,7 +29,18 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
     <div className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800/50 rounded">
       <select
         value={condition.type}
-        onChange={(e) => onChange({ ...condition, type: e.target.value as SplitCondition["type"] })}
+        onChange={(e) => {
+          const type = SplitConditionSchema.shape.type.safeParse(e.target.value);
+          if (!type.success) return;
+          // A free-text value is meaningless as a category id (and vice versa).
+          const value =
+            type.data === "category"
+              ? EMAIL_CATEGORIES[0].id
+              : condition.type === "category"
+                ? ""
+                : condition.value;
+          onChange({ ...condition, type: type.data, value });
+        }}
         aria-label="Condition type"
         className="text-sm border rounded px-2 py-1 w-24 dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600"
       >
@@ -44,13 +61,28 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
         NOT
       </label>
 
-      <input
-        type="text"
-        value={condition.value}
-        onChange={(e) => onChange({ ...condition, value: e.target.value })}
-        placeholder={typeInfo.placeholder}
-        className="flex-1 text-sm border rounded px-2 py-1 font-mono dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600"
-      />
+      {condition.type === "category" ? (
+        <select
+          value={condition.value}
+          onChange={(e) => onChange({ ...condition, value: e.target.value })}
+          aria-label="Category"
+          className="flex-1 text-sm border rounded px-2 py-1 dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600"
+        >
+          {EMAIL_CATEGORIES.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          type="text"
+          value={condition.value}
+          onChange={(e) => onChange({ ...condition, value: e.target.value })}
+          placeholder={typeInfo.placeholder}
+          className="flex-1 text-sm border rounded px-2 py-1 font-mono dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600"
+        />
+      )}
 
       <button
         onClick={onRemove}
@@ -287,6 +319,40 @@ export function SplitConfigEditor() {
     }
   };
 
+  // One tab per triage category that doesn't have one yet. Non-exclusive, so
+  // emails stay visible in the main inbox too.
+  const missingCategories = EMAIL_CATEGORIES.filter(
+    (c) =>
+      !splits.some(
+        (s) =>
+          s.conditions.length === 1 &&
+          s.conditions[0].type === "category" &&
+          s.conditions[0].value === c.id,
+      ),
+  );
+  const handleAddCategoryTabs = async () => {
+    if (!currentAccountId || missingCategories.length === 0) return;
+    setIsSaving(true);
+    try {
+      const created: InboxSplit[] = [];
+      let order = splits.reduce((max, s) => Math.max(max, s.order), -1) + 1;
+      for (const category of missingCategories) {
+        const result = await window.api.splits.create({
+          accountId: currentAccountId,
+          name: category.label,
+          conditions: [{ type: "category", value: category.id }],
+          conditionLogic: "and",
+          order: order++,
+          exclusive: false,
+        });
+        if (result.success) created.push(result.data as InboxSplit);
+      }
+      setSplits([...allSplits, ...created]);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleUpdate = async (split: InboxSplit) => {
     setIsSaving(true);
     try {
@@ -433,6 +499,15 @@ export function SplitConfigEditor() {
             >
               {shDiscovering ? "Checking..." : "Import from Superhuman"}
             </button>
+            {missingCategories.length > 0 && (
+              <button
+                onClick={handleAddCategoryTabs}
+                disabled={isSaving}
+                className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
+              >
+                Add category tabs
+              </button>
+            )}
             <button
               onClick={() => setIsCreating(true)}
               className="px-3 py-1.5 text-sm bg-blue-500 dark:bg-blue-400 text-white rounded hover:bg-blue-600 dark:hover:bg-blue-500"

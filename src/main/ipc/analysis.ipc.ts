@@ -1,9 +1,15 @@
 import { ipcMain, BrowserWindow } from "electron";
 import { jevSettingsFrom } from "../services/jev-classifier";
 import { EmailAnalyzer } from "../services/email-analyzer";
-import { getEmail, saveAnalysis, getInboxEmails, getAccounts } from "../db";
+import { getEmail, saveAnalysis, getInboxEmails, getAccounts, setCategoryOverride } from "../db";
 import { getConfig, getFeatureModelConfig, getClassifierConfig } from "./settings.ipc";
-import type { IpcResponse, DashboardEmail, Email } from "../../shared/types";
+import {
+  EmailCategorySchema,
+  type Classification,
+  type IpcResponse,
+  type DashboardEmail,
+  type Email,
+} from "../../shared/types";
 import { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } from "../demo/fake-inbox";
 import {
   learnFromPriorityOverrideWithReason,
@@ -117,7 +123,7 @@ export function registerAnalysisIpc(): void {
         const result = await analyzerInstance.analyze(emailForAnalysis, userEmail, email.accountId);
 
         // Save analysis to database
-        saveAnalysis(emailId, result.needs_reply, result.reason);
+        saveAnalysis(emailId, result.needs_reply, result.reason, result.classification);
 
         // Return updated email with analysis
         const updatedEmail = getEmail(emailId);
@@ -193,7 +199,7 @@ export function registerAnalysisIpc(): void {
               userEmail,
               email.accountId,
             );
-            saveAnalysis(emailId, result.needs_reply, result.reason);
+            saveAnalysis(emailId, result.needs_reply, result.reason, result.classification);
 
             const updatedEmail = getEmail(emailId);
             if (updatedEmail) {
@@ -322,6 +328,23 @@ export function registerAnalysisIpc(): void {
           error: error instanceof Error ? error.message : "Unknown error",
         };
       }
+    },
+  );
+
+  // The user's category choice. Stored as decidedBy "user"; the classifier
+  // reads recent choices for the same sender back as sender_history.
+  ipcMain.handle(
+    "analysis:set-category",
+    async (
+      _,
+      { emailId, category }: { emailId: string; category: unknown },
+    ): Promise<IpcResponse<Classification>> => {
+      const parsed = EmailCategorySchema.safeParse(category);
+      if (!parsed.success) return { success: false, error: "Unknown category" };
+      const classification = setCategoryOverride(emailId, parsed.data);
+      if (!classification) return { success: false, error: "Email has not been analyzed yet" };
+      log.info(`[Analysis] Category set by user for ${emailId}: ${parsed.data}`);
+      return { success: true, data: classification };
     },
   );
 }

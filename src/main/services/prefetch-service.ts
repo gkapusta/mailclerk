@@ -8,6 +8,7 @@ import {
   isThreadFullyAnalyzed,
   getInboxEmails,
   saveAnalysis,
+  setClassification,
   saveArchiveReady,
   getAnalyzedArchiveThreadIds,
   getAccounts,
@@ -58,7 +59,7 @@ type PrefetchStatus = "idle" | "running" | "error";
 
 interface PrefetchTask {
   emailId: string;
-  type: "analysis" | "sender-profile" | "agent-draft" | "archive-ready";
+  type: "analysis" | "classify" | "sender-profile" | "agent-draft" | "archive-ready";
   threadId?: string; // Used for archive-ready tasks
   accountId?: string; // Used for archive-ready deduplication
   priority: number; // Lower = higher priority
@@ -109,6 +110,7 @@ class PrefetchService {
 
   // Track what's been processed to avoid duplicate work
   private processedAnalysis = new Set<string>();
+  private processedClassify = new Set<string>();
   private processedSenderProfiles = new Set<string>();
   private processedDrafts = new Set<string>();
   private seededFromDb = false;
@@ -303,6 +305,19 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       await this.queueEmails(unanalyzed.map((e) => e.id));
     } else {
       log.info("[Prefetch] No unanalyzed inbox emails to process");
+    }
+
+    // Backfill categories for emails analyzed before categories existed (or
+    // whose category fallback failed). Runs after new analyses, before profiles.
+    const uncategorized = inboxEmails.filter(
+      (e) => e.analysis && !e.analysis.classification && !this.processedClassify.has(e.id),
+    );
+    if (uncategorized.length > 0) {
+      log.info(`[Prefetch] Queueing ${uncategorized.length} inbox emails for categorization`);
+      for (const e of uncategorized) {
+        this.queue.push({ emailId: e.id, type: "classify", priority: 5 });
+      }
+      this.processQueue();
     }
 
     // Queue sender-profiles for analyzed inbox emails — priority (needs-reply)
@@ -553,6 +568,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // satisfy the Record<PrefetchTask["type"], number> type requirement.
     const CONCURRENCY: Record<PrefetchTask["type"], number> = {
       analysis: 10,
+      classify: 10,
       "archive-ready": 10,
       // Sender-profile tasks make Claude API calls then do synchronous DB
       // reads/writes on resolution. With 10 concurrent tasks resolving near-
@@ -683,6 +699,9 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       case "analysis":
         await this.processAnalysis(task.emailId);
         break;
+      case "classify":
+        await this.processClassify(task.emailId);
+        break;
       case "sender-profile":
         await this.processSenderProfile(task.emailId);
         break;
@@ -693,6 +712,37 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         await this.processArchiveReady(task.threadId || task.emailId, task.emailId);
         break;
     }
+  }
+
+  private async processClassify(emailId: string): Promise<void> {
+    if (this.processedClassify.has(emailId)) return;
+    this.processedClassify.add(emailId);
+    const email = getEmail(emailId);
+    if (!email?.analysis || email.analysis.classification) return;
+
+    const accounts = getAccounts();
+    const account = email.accountId
+      ? accounts.find((a) => a.id === email.accountId)
+      : (accounts.find((a) => a.isPrimary) ?? accounts[0]);
+    const classification = await this.getAnalyzer().classifyOnly(
+      {
+        id: email.id,
+        threadId: email.threadId,
+        subject: email.subject,
+        from: email.from,
+        to: email.to,
+        cc: email.cc,
+        date: email.date,
+        body: email.body ?? "",
+        snippet: email.snippet,
+      },
+      account?.email,
+      email.accountId,
+    );
+    if (!classification) return;
+    setClassification(emailId, classification);
+    const notify = await getNotifyFn();
+    notify(emailId);
   }
 
   private async processAnalysis(emailId: string): Promise<void> {
@@ -755,7 +805,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       const userEmail = account?.email;
 
       const result = await analyzer.analyze(emailForAnalysis, userEmail, email.accountId);
-      saveAnalysis(emailId, result.needs_reply, result.reason);
+      saveAnalysis(emailId, result.needs_reply, result.reason, result.classification);
       this.processedAnalysis.add(emailId);
       this.processedCounts.analysis++;
 
@@ -1483,6 +1533,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     this.cachedInboxEmails = null;
     this.startupCacheOpen = false;
     this.processedAnalysis.clear();
+    this.processedClassify.clear();
     this.processedSenderProfiles.clear();
     this.processedDrafts.clear();
     this.processedDraftThreads.clear();

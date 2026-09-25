@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS analyses (
   email_id TEXT PRIMARY KEY REFERENCES emails(id),
   needs_reply INTEGER NOT NULL,
   reason TEXT NOT NULL,
-  analyzed_at INTEGER NOT NULL
+  analyzed_at INTEGER NOT NULL,
+  classification TEXT
 );
 
 -- Generated drafts

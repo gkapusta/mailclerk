@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { CategoryBadge } from "./CategoryBadge";
 import type { InboxDensity, SnoozedEmail } from "../../shared/types";
 import { useAppStore, type EmailThread } from "../store";
 import { formatSnoozeTime } from "./SnoozeMenu";
@@ -216,6 +217,14 @@ export const EmailRow = memo(
             >
               {priorityLabel.text}
             </span>
+          )}
+
+          {thread.analysis?.classification && (
+            <CategoryBadge
+              classification={thread.analysis.classification}
+              inverted={isSelected && !isChecked}
+              className={ds.priorityBadge}
+            />
           )}
 
           {/* Subject + Snippet (combined to use available space) */}

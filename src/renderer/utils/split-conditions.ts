@@ -56,6 +56,10 @@ export function evaluateCondition(
         email.attachments?.some((a) => matchesPattern(a.filename, condition.value)) ?? false;
       break;
     }
+    case "category": {
+      matches = email.analysis?.classification?.category === condition.value;
+      break;
+    }
   }
   return condition.negate ? !matches : matches;
 }
@@ -112,6 +116,9 @@ function evaluateConditionForDraft(
       break;
     case "has_attachment":
       // Drafts don't track attachments in LocalDraft
+      break;
+    case "category":
+      // Drafts aren't classified
       break;
   }
   return condition.negate ? !matches : matches;
