@@ -3,7 +3,7 @@ import { isAbsolute } from "path";
 /**
  * EXO_USER_DATA_DIR: explicit absolute-path override for the app data dir,
  * honored in ALL modes including packaged builds. Exists so packaged smoke
- * tests (tests/packaged/) never share the real install's data dir — a
+ * runs never share the real install's data dir — a
  * locally-built .app has the same productName as the real install, so
  * without the override it would read and write production data.
  *

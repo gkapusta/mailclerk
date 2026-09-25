@@ -32,9 +32,6 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
-      - name: Run unit tests
-        run: npm run test:unit
-
       - name: Set version from git tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

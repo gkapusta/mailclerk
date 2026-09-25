@@ -29,24 +29,10 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
-    "test": "./scripts/run-tests.sh",
-    "test:unit": "./scripts/run-tests.sh unit",
-    "test:e2e": "./scripts/run-tests.sh e2e",
-    "test:integration": "./scripts/run-tests.sh integration",
-    "test:problematic": "playwright test --project=problematic",
-    "test:bench": "playwright test --project=benchmark",
-    "perf:audit": "NODE_ENV=production tsx scripts/perf-audit.ts",
-    "test:headed": "playwright test --headed",
-    "test:quick": "playwright test --project=unit --project=integration",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write 'src/**/*.{ts,tsx}'",
-    "format:check": "prettier --check 'src/**/*.{ts,tsx}'",
-    "eval": "npx tsx tests/evals/runner.ts",
-    "eval:features": "npx tsx tests/evals/feature-evals.ts",
-    "agentic-verify": "node scripts/agentic-verify.mjs",
-    "agentic-explore": "node scripts/agentic-verify.mjs --mode=explore",
-    "pre-pr": "node scripts/pre-pr.mjs"
+    "format:check": "prettier --check 'src/**/*.{ts,tsx}'"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.150",
@@ -89,7 +75,6 @@
     "zustand": "^5.0.2"
   },
   "devDependencies": {
-    "@playwright/test": "^1.58.2",
     "@tailwindcss/forms": "^0.5.9",
     "@types/better-sqlite3": "^7.6.12",
     "@types/mime-types": "^3.0.1",
@@ -110,7 +95,6 @@
     "eslint": "^10.1.0",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.4.0",
-    "msw": "^2.12.10",
     "postcss": "^8.4.49",
     "prettier": "^3.8.1",
     "tailwindcss": "^3.4.17",

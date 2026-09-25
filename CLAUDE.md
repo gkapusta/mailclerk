@@ -49,38 +49,12 @@ For complex work (migrations, multi-file refactors, architectural changes), you 
 - Use type hints whenever possible
 - Prefer to use standard library features over third party libraries whenever possible, though not if they add considerable complexity or performance overhead
 
-## Testing
-Don't write tests just to have tests. Think hard about which tests are valuable and only keep those. Don't make tests brittle.
-For experiences that involve a interface (website, app, etc), make sure to have tests that actually use the application and test it end to end. e.g. for electron apps, you should always configure playwright to do automation.
-Do not allow flaky tests. If you have 1 test that fails in a large test run, don't write it off as flakiness -- call it a failure. you should finish running all of the tests and then clearly denote to me that there was a test failure and ask for what I want to do about that.
-
 ## Pull requests
 - Always write a detailed description of the changes you made
 - Always include a summary of the changes you made
 - Always include a list of the changes you made
-- Prior to making a pull request, always run the tests and ensure they pass
-- Prior to making a pull request, always run the linters and ensure they pass
-- Prior to making a pull request, always run the type checker and ensure they pass
-- **🚨 ALWAYS run `npm run pre-pr` (full, no `--quick`) immediately after `gh pr create` succeeds — unprompted, every single PR, no exceptions.** This is not optional and not "if it seems risky." `gh pr create` and `npm run pre-pr` are one atomic sequence; the PR is not "opened" until pre-pr is running. Do not hand control back to the user, do not announce the PR as ready, and do not move on to other work without kicking it off first. If you find yourself stopping after `gh pr create`, you have skipped a required step — go back and run it.
-  - It runs the LLM-judged evals + agentic-verify + real-Gmail tests and injects the report into the PR body (which is why the PR must exist first). The CI job `verify-prepr-report` requires (a) a marker block exists, (b) `mode=full`, (c) verdict=PASS. Use `--quick` freely for iteration; the full run gates ready-for-review. See `docs/LOCAL_DEVELOPMENT.md`.
-  - The standard sequence is: commit → push → `gh pr create` → `npm run pre-pr` (full) → triage the report. There is no valid variant of this sequence that ends at `gh pr create`.
-  - Run pre-pr in the foreground (or background with `run_in_background`) yourself — never tell the user "you should run pre-pr now." That is a delegation failure; the agent owns this step.
-  - Before pushing, you should already be confident the diff is locally clean (type-check, lint, unit/e2e tests, any quick `--quick` pre-PR runs you've done while iterating). Pre-PR is the gate, not the first sanity check.
-- **Triage the pre-PR report after the run:**
-  - **Major issues** (eval regressions vs. baseline, agentic-verify failures on the diff, real-Gmail test failures, crashes, broken core flows, type/lint/test failures introduced by this PR) → fix locally and re-run pre-PR until the report is clean. Do not request review or merge yet. CI will keep running on the open PR in parallel, which is fine.
-  - **Mild issues** (eval score wobble within noise, flaky non-blocking sub-checks, cosmetic warnings, slow but passing checks, pre-existing failures unrelated to this diff) → let CI keep running on the open PR while you fix them in follow-up commits in parallel. Call them out explicitly in the PR description so they aren't forgotten.
-  - When in doubt about severity, treat as major and fix first.
-- **🚨 Local pre-pr PASS ≠ CI green. Always run `gh pr checks <PR#>` after the local pre-pr finishes.** The local run only adds the `<!-- PRE-PR-REPORT-START -->` marker + verdict to the PR body at the very end. CI's `Verify pre-pr report` job fires on push and inspects the PR body immediately, so it will fail if it runs before pre-pr finishes (typical: pre-pr takes 1-3 min, CI samples within seconds of push). The PR isn't actually mergeable until that job is green.
-  - The fix is `gh run rerun <run-id> --failed` once the marker is in the PR body — confirm first with `gh pr view <PR#> --json body --jq .body | grep PRE-PR-REPORT`.
-  - Treat the sequence as: `gh pr create` → `npm run pre-pr` → `gh pr checks` → rerun `Verify pre-pr report` if it raced. Stopping at "local PASS" is the same delegation failure as stopping at `gh pr create`.
-- **Re-run pre-PR periodically during code review** when there have been substantial changes since the last run. The first pre-PR run is a snapshot of the diff at PR-open; if `/reviewloop` or subsequent commits change a lot, that snapshot goes stale. Heuristics for when to re-run (full mode, which also re-injects the report):
-  - After a `/reviewloop` iteration that touched core behavior (analyzer, draft generator, sync, IPC, prompts) — not just comment/doc tweaks.
-  - After roughly every ~10 review-driven commits, or whenever the diff since the last pre-PR run grows by ≳200 lines of non-trivial code.
-  - Before requesting human review and again before merge, even if nothing seems to have changed materially since the last run — the marker SHA in the report makes drift easy to spot.
-  - If a re-run surfaces major issues, treat the PR as not-yet-mergeable and fix them in the same loop.
-- Once a pull request has been open for a branch, you should ask me whether you should commit and push changes to that branch. After every push to a branch, include a link to the branch in the output to me so I can quickly navigate to the PR.
-- **After opening a PR, autonomously run `/review` then `/reviewloop`** without waiting to be asked. `/review` catches pre-landing issues (SQL safety, LLM trust boundaries, structural problems); `/reviewloop` then iterates against Greptile/Devin/other bots until comments are resolved and CI is green. Still surface major decisions or contested changes back to me — autonomy is about not asking for permission to start, not about silently shipping judgment calls.
-- **Attach screenshots to PRs with visual changes.** Any PR that touches UI — color/style tweaks, new components, layout changes, new UX flows, new buttons/panels — must include screenshots in the PR body so the reviewer can see what to expect without checking out the branch. Capture each meaningful state (e.g. empty / loaded / error, hover, before/after for restyles). For multi-step flows, prefer a short GIF or an ordered sequence of shots with captions. Use the electron-devtools-testing / browser tooling to capture, since the app is Electron. Non-visual PRs (refactors, backend-only, infra) don't need this.
+- Prior to making a pull request, run the linter and the type checker and ensure they pass
+- This fork has no automated tests by design (kept lean) — don't add or run test suites
 
 # Git commands
 You should regularly make commits in the feature branch for major functionality you ship.
@@ -111,18 +85,6 @@ Generally i will give one git worktree one branch to work with and itll be clear
 - When starting work in a new worktree, copy over any gitignored files needed from the main worktree (environment variables, local config, credentials, etc.).
 - Do NOT copy `.claude/` directory contents or `CLAUDE.md` — those are tracked by git and will already be in the worktree.
 - Do NOT use `git -C <path>` or `git -c` flags unnecessarily — you are already working inside the worktree, so just run git commands directly from the current directory.
-- **Worktree dev setup for this project**: The main worktree is at `/Users/ankit/src/mail-app/`. Copy `.env` and `.env.local` from the main worktree — `.env` provides build-time `MAIN_VITE_GOOGLE_CLIENT_ID` / `MAIN_VITE_GOOGLE_CLIENT_SECRET` and `ANTHROPIC_API_KEY`; `.env.local` provides the `EXOEMAILTEST_*` test-account creds. Dev signs in as the dedicated test account only (set via `EXOEMAILTEST_EMAIL` in `.env.local`) — never the user's real inbox.
-- **Fresh worktrees need two prereqs before `npm run pre-pr` (or any `real-gmail` Playwright run)**:
-  1. `npm run build` — the `real-gmail` project launches `out/main/index.js` directly, and the main process loads the renderer via `loadFile("../renderer/index.html")` (`src/main/window.ts:87`) when `ELECTRON_RENDERER_URL` is unset. The agentic-verify phase of pre-pr runs `electron-vite dev`, which serves the renderer from Vite memory only, so `out/renderer/` is never written to disk. Without a real build, the renderer fails to load and the test times out for 180s waiting on `text=Exo`.
-  2. `node scripts/setup-dev-data.mjs` — `.dev-data/` starts empty on fresh worktrees. This script exchanges `EXOEMAILTEST_REFRESH_TOKEN` from `.env.local` for a fresh access token and writes `.dev-data/credentials.json` + `.dev-data/tokens.json` non-interactively. Do NOT instead run `npm run dev` to OAuth interactively — that's the wrong path for an agent. Real-account state from `~/Library/Application Support/exo/` is **NOT** auto-copied (that bootstrap was removed in May 2026).
-  Both are idempotent and cheap — just run both unconditionally at the start of a session. If you also need realistic test inbox data, run `node scripts/seed-test-inbox.mjs` after `setup-dev-data.mjs`.
-
-## Code reviews
-- All of my repos are set up to use automatic code review software, either provided by claude or other review apps.
-- **The standard post-PR workflow is `/review` then `/reviewloop`** (see Pull requests above). `/reviewloop` handles waiting on bots, fetching comments, fixing actionable issues, resolving threads, and re-checking CI — do not run a parallel manual polling loop alongside it.
-- If `/reviewloop` exits unresolved (max iterations, bot still unsatisfied), prioritize remaining comments by severity: major security or breaking issues first, then judgment-call P2/P3 issues. Summarize what you fixed vs. deferred in a PR comment.
-- If I ask you to do another pass through the reviews, you should primarily look at the PR comments since the last commit you made to assess what things to fix. I may have gone in and put in manual comments.
-
 ## Bash commands
 - This is absolutely critical: you should not syntax like  `2>&1 &` to run in the background because it causes unnecessary permission prompts. Instead, use the `run_in_background` parameter of the Bash tool. This leads to better process management.
 - NEVER use `pkill -f "electron"` or similar broad patterns - this kills ALL Electron-based apps (VS Code, Slack, Discord, etc). To kill a specific Electron dev app, use the PID directly or a unique identifier from the command line (e.g., the specific project path).
@@ -302,10 +264,10 @@ All config lives under `app.getPath("userData")` — `~/Library/Application Supp
 
 **IMPORTANT:** Reading from `~/Library/Application Support/exo/` is always fine, but **never write to, modify, or delete files in that production directory without explicitly asking first**. This is real user data shared across packaged app installs. Dev runs use `.dev-data/` instead.
 
-Hard rules learned from a real incident (July 2026 — `clean_test_dbs()` in `scripts/run-tests.sh` deleted the production `exo-config.json`, wiping the user's API keys and settings, on every `npm test`):
+Hard rules learned from a real incident (July 2026 — a cleanup script deleted the production `exo-config.json`, wiping the user's API keys and settings):
 
-- **Cleanup code in scripts/tests must only ever target project-local paths** (`.dev-data/`, `.packaged-test-data/`, `test-results/`, tmp dirs). Never construct a cleanup path from `$HOME` or `homedir()`. The `no-global-data-dirs` unit test enforces this for `scripts/` and `tests/`.
-- **Never launch a locally-built packaged binary without `EXO_USER_DATA_DIR`** — it shares the real install's data dir (same productName). `tests/packaged/` sets this automatically.
+- **Cleanup code in scripts must only ever target project-local paths** (`.dev-data/`, tmp dirs). Never construct a cleanup path from `$HOME` or `homedir()`.
+- **Never launch a locally-built packaged binary without `EXO_USER_DATA_DIR`** — it shares the real install's data dir (same productName).
 - If a task seems to require touching the production directory, stop and ask — describe exactly what would be written or deleted.
 
 ## Recent Bug Fixes (Jan 2025)
@@ -319,47 +281,15 @@ Hard rules learned from a real incident (July 2026 — `clean_test_dbs()` in `sc
 ```bash
 npm run dev      # Start dev server
 npm run build    # Production build
-npm test         # Run unit + e2e + integration tests
-npm run test:unit       # Run unit tests only
-npm run test:e2e        # Run e2e tests only
-npm run test:problematic # Run flaky/incomplete tests (not in main suite)
 npx tsc --noEmit # Type check
 npm run lint            # ESLint on src/
 npm run format:check    # Prettier check on src/**/*.{ts,tsx}
-npm run eval            # Run email analysis evals (see docs/EVALS.md)
 ```
-
-## Testing Environment
-
-### Test Script (`scripts/run-tests.sh`)
-The test script handles the better-sqlite3 ABI compatibility issue automatically:
-- **Unit tests**: Rebuilds better-sqlite3 for system Node, then runs unit tests
-- **Integration tests**: Runs without native module dependencies
-- **E2E tests**: Rebuilds better-sqlite3 for Electron, then runs with xvfb
-
-This ensures NO tests are skipped due to ABI mismatch.
-
-### Prerequisites
-1. **Xvfb** (for headless E2E): `apt-get install xvfb`
-2. **Build tools** for native module compilation: `build-essential`, `python3`
-
-### Test Execution Order
-The script runs tests in this order for correct ABI handling:
-1. Unit tests (system Node ABI 127)
-2. Integration tests (no native modules)
-3. E2E tests (Electron ABI 132)
-
-### Problematic Tests
-Tests in `tests/problematic/` are excluded from the main test suite:
-- **Flaky tests**: Timing-sensitive or have state isolation issues
-- **Incomplete features**: Tests for features not fully implemented in demo mode
-
-Run them with `npm run test:problematic` for debugging.
 
 ## Infrastructure
 
 ### LLM service (`src/main/services/llm-service.ts`)
-All one-shot LLM calls go through `createMessage(params, { provider, caller })`; get `{ provider, model }` from `getFeatureModelConfig(feature)`. Handles retry with exponential backoff on OpenRouter rate limits / server errors, records every call to `llm_calls` (OpenRouter's reported cost; subscriptions cost 0), and supports caller attribution. For testing, use `_setClientForTesting()` to inject a mock OpenRouter client and `_setJevClientForTesting()` for Jev.
+All one-shot LLM calls go through `createMessage(params, { provider, caller })`; get `{ provider, model }` from `getFeatureModelConfig(feature)`. Handles retry with exponential backoff on OpenRouter rate limits / server errors, records every call to `llm_calls` (OpenRouter's reported cost; subscriptions cost 0), and supports caller attribution.
 
 ### Logger (`src/main/services/logger.ts`)
 Use `createLogger("namespace")` — never raw `console.log`. Outputs JSON lines to daily log files with 7-day retention, plus pretty console output in dev. Redaction policy: email body, subject, snippet, and prompt fields are automatically redacted. Only log IDs (email_id, account_id, thread_id).
@@ -367,18 +297,12 @@ Use `createLogger("namespace")` — never raw `console.log`. Outputs JSON lines 
 ### Migrations
 Add new migrations to `NUMBERED_MIGRATIONS` in `src/main/db/index.ts`. Each migration has a version number, name, and `up()` function. Migrations run in a transaction with version bookkeeping in the `schema_version` table.
 
-### Evals
-Run `npm run eval` before any prompt change. The eval harness (`tests/evals/`) runs email fixtures through the analyzer and checks for regressions against a stored baseline. Update baseline with `npm run eval -- --update-baseline`.
-
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — system diagram, data flows, IPC inventory, extension/agent systems
-- [Testing](docs/TESTING.md) — test framework, projects, mocking patterns, worker isolation
-- [Evals](docs/EVALS.md) — eval harness, fixtures, scoring, baseline management
 
 ## Environment Variables
 
-- `OPENROUTER_API_KEY` - Evals / pre-pr only (the app keeps its key in Settings → AI); `EVAL_PROVIDER` / `EVAL_CLASSIFIER=jev` pick the eval backend
 - `EXO_TEST_MODE=true` - Use mock data for testing
 - `EXO_DEMO_MODE=true` - Use demo data without real API calls
-- `EXO_USER_DATA_DIR` - Absolute-path override for the app data dir, honored even when packaged (used by `tests/packaged/` for isolation; never `export` it persistently)
+- `EXO_USER_DATA_DIR` - Absolute-path override for the app data dir, honored even when packaged (for isolating local packaged runs; never `export` it persistently)

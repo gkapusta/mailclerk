@@ -21,7 +21,7 @@ The user may specify a different base branch via $ARGUMENTS (e.g., `/review-code
 2. Compute the merge base: `git merge-base origin/main HEAD`
 3. Get changed files: `git diff --name-only <merge-base>`
 4. Get the full diff: `git diff <merge-base>`
-5. Categorize the changed files by boundary: main process (`src/main/`), renderer (`src/renderer/`), preload (`src/preload/`), shared types (`src/shared/`), database (`src/main/db/`), tests (`tests/`), agents (`src/agents*/`, `src/extensions*/`).
+5. Categorize the changed files by boundary: main process (`src/main/`), renderer (`src/renderer/`), preload (`src/preload/`), shared types (`src/shared/`), database (`src/main/db/`), agents (`src/agents*/`, `src/extensions*/`).
 
 ### Step 2: Read Full File Context
 
@@ -32,7 +32,6 @@ Also read closely related files in parallel based on file type:
 - **IPC handlers**: read the preload method AND the renderer-side caller AND the DB functions it calls
 - **DB functions**: read the schema AND all callers
 - **Types/schemas**: grep for all importers
-- **Tests**: read the source file AND the test config (`playwright.config.ts` for E2E)
 
 See `project-specific.md` File Reading Hints for additional codebase-specific file relationships.
 

@@ -1,6 +1,6 @@
 /**
  * Migration runner — extracted from db/index.ts so it can be imported in
- * non-Electron test contexts (notably tests/migrations/replay.spec.ts).
+ * non-Electron contexts.
  *
  * The only runtime dependencies this file may take are the better-sqlite3
  * type and the logger (which uses lazy `createRequire` against Electron and
