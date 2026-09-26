@@ -59,12 +59,22 @@ export const LABEL_COLORS = [
 export const LabelColorSchema = z.enum(LABEL_COLORS);
 export type LabelColor = z.infer<typeof LabelColorSchema>;
 
+// How a label affects the Important / Other split. "important" wins over
+// "other" when an email carries both (e.g. Action Required + Receipt).
+export const LabelRoutingSchema = z.enum(["important", "other", "none"]);
+export type LabelRouting = z.infer<typeof LabelRoutingSchema>;
+
+export const LABEL_ROUTING_LABELS: Record<LabelRouting, string> = {
+  important: "Keep in Important",
+  other: "Move to Other",
+  none: "No effect",
+};
+
 export const LabelDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
-  /** Emails with this label leave Important and land in Other. */
-  moveToOther: z.boolean(),
+  routing: LabelRoutingSchema,
   color: LabelColorSchema,
 });
 export type LabelDefinition = z.infer<typeof LabelDefinitionSchema>;
@@ -76,7 +86,7 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
     name: "Action Required",
     description:
       "The user must do a task beyond replying: approve, sign, pay, review a document, send an invite",
-    moveToOther: false,
+    routing: "important",
     color: "amber",
   },
   {
@@ -84,7 +94,7 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
     name: "Waiting On",
     description:
       "The user sent the latest message or asked for something, and is waiting for someone else",
-    moveToOther: false,
+    routing: "important",
     color: "purple",
   },
   {
@@ -92,7 +102,7 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
     name: "FYI",
     description:
       "Informational only: announcements, status updates, automated notifications (CI, alerts, shipping, security, social), CC'd threads",
-    moveToOther: true,
+    routing: "other",
     color: "gray",
   },
   {
@@ -100,21 +110,21 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
     name: "Newsletter",
     description:
       "Bulk content or marketing sent to many recipients, usually with an unsubscribe link",
-    moveToOther: true,
+    routing: "other",
     color: "teal",
   },
   {
     id: "receipt",
     name: "Receipt",
     description: "Receipts, invoices, order confirmations, payment and subscription notices",
-    moveToOther: true,
+    routing: "other",
     color: "green",
   },
   {
     id: "calendar",
     name: "Calendar",
     description: "Calendar invitations, updates, cancellations and meeting-scheduling notices",
-    moveToOther: true,
+    routing: "other",
     color: "indigo",
   },
   {
@@ -122,7 +132,7 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
     name: "Cold Outreach",
     description:
       "Unsolicited sales, recruiting or partnership pitches from someone the user has no relationship with",
-    moveToOther: true,
+    routing: "other",
     color: "rose",
   },
 ];
@@ -136,13 +146,19 @@ export const ClassificationSchema = z.object({
 });
 export type Classification = z.infer<typeof ClassificationSchema>;
 
-/** True when any applied label routes the email to Other. */
+/**
+ * Whether an email belongs in Other: some applied label moves it there and
+ * nothing keeps it in Important. Needing a reply always keeps it in Important.
+ */
 export function isRoutedToOther(
   classification: Classification | undefined,
   labels: readonly LabelDefinition[],
+  needsReply = false,
 ): boolean {
-  if (!classification || classification.labels.length === 0) return false;
-  return labels.some((l) => l.moveToOther && classification.labels.includes(l.id));
+  if (needsReply || !classification || classification.labels.length === 0) return false;
+  const applied = labels.filter((l) => classification.labels.includes(l.id));
+  if (applied.some((l) => l.routing === "important")) return false;
+  return applied.some((l) => l.routing === "other");
 }
 
 export const AnalysisResultSchema = z.object({

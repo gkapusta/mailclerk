@@ -2362,7 +2362,11 @@ export const selectSplitFilteredThreads = memoizeLast(
     if (currentSplitId === "__important__" || currentSplitId === "__other__") {
       const wantOther = currentSplitId === "__other__";
       const inView = (t: EmailThread) =>
-        isRoutedToOther(t.analysis?.classification, labelDefinitions) === wantOther;
+        isRoutedToOther(
+          t.analysis?.classification,
+          labelDefinitions,
+          t.analysis?.needsReply === true && !t.userReplied,
+        ) === wantOther;
       const filterView = (threads: EmailThread[]) => excludeExclusive(threads).filter(inView);
 
       let viewThreads = filterView(baseResult.chronologicalThreads);

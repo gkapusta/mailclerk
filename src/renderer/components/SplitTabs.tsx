@@ -96,7 +96,11 @@ function SplitTabsImpl() {
     map.set(null, inboxThreads.length); // "All" tab
     // Important / Other: routed by labels with "Move to Other"
     const otherCount = inboxThreads.filter((t) =>
-      isRoutedToOther(t.analysis?.classification, labelDefinitions),
+      isRoutedToOther(
+        t.analysis?.classification,
+        labelDefinitions,
+        t.analysis?.needsReply === true && !t.userReplied,
+      ),
     ).length;
     map.set("__important__", inboxThreads.length - otherCount);
     map.set("__other__", otherCount);

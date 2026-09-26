@@ -30,7 +30,13 @@ function describe(label: LabelDefinition, classification: Classification): strin
       : classification.decidedBy === "jev"
         ? `Jev ${p === undefined ? "" : `${Math.round(p * 100)}%`}`
         : "fallback model";
-  return `${label.name} — ${who}${label.moveToOther ? " · moves to Other" : ""}`;
+  const effect =
+    label.routing === "important"
+      ? " · keeps in Important"
+      : label.routing === "other"
+        ? " · moves to Other"
+        : "";
+  return `${label.name} — ${who}${effect}`;
 }
 
 export function LabelChips({

@@ -1,7 +1,11 @@
+import { z } from "zod";
 import {
   DEFAULT_ANALYSIS_PROMPT,
+  LabelColorSchema,
+  LabelDefinitionSchema,
   LlmProviderSchema,
   type Config,
+  type LabelDefinition,
   type LlmProvider,
 } from "../../shared/types";
 
@@ -75,5 +79,45 @@ export function migrateConfigToV5(config: Config): Config {
         ? DEFAULT_ANALYSIS_PROMPT
         : config.analysisPrompt,
     configVersion: 5,
+  };
+}
+
+/** Stored label shape before v6, when routing was a single "move to Other" flag. */
+const V5LabelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  moveToOther: z.boolean(),
+  color: LabelColorSchema,
+});
+
+/** Labels that kept mail in Important by intent before routing had three states. */
+const KEEP_IN_IMPORTANT_IDS = new Set(["action_required", "waiting_on"]);
+
+/**
+ * v6: label routing became three-state ("important" wins over "other").
+ * Converts stored labels; action_required / waiting_on become "important".
+ */
+export function migrateConfigToV6(config: Config): Config {
+  const stored: unknown[] = Array.isArray(config.labels) ? config.labels : [];
+  const labels: LabelDefinition[] = [];
+  for (const raw of stored) {
+    const current = LabelDefinitionSchema.safeParse(raw);
+    if (current.success) {
+      labels.push(current.data);
+      continue;
+    }
+    const old = V5LabelSchema.safeParse(raw);
+    if (!old.success) continue;
+    const { moveToOther, ...rest } = old.data;
+    labels.push({
+      ...rest,
+      routing: moveToOther ? "other" : KEEP_IN_IMPORTANT_IDS.has(rest.id) ? "important" : "none",
+    });
+  }
+  return {
+    ...config,
+    ...(config.labels ? { labels } : {}),
+    configVersion: 6,
   };
 }

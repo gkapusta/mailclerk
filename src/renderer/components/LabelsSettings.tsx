@@ -4,6 +4,8 @@ import {
   DEFAULT_LABELS,
   LABEL_COLORS,
   LabelColorSchema,
+  LabelRoutingSchema,
+  LABEL_ROUTING_LABELS,
   type Config,
   type LabelDefinition,
 } from "../../shared/types";
@@ -25,7 +27,7 @@ function newLabelId(name: string): string {
 
 /**
  * Auto labels editor. Each label is one yes/no question to Jev (name +
- * description); "Move to Other" routes labeled mail out of Important.
+ * description); each label keeps mail in Important, moves it to Other, or only tags it.
  */
 export function LabelsSettings({ config }: { config: Config }) {
   const queryClient = useQueryClient();
@@ -45,7 +47,7 @@ export function LabelsSettings({ config }: { config: Config }) {
         id: newLabelId("new label"),
         name: "",
         description: "",
-        moveToOther: false,
+        routing: "none",
         color: LABEL_COLORS[ls.length % LABEL_COLORS.length],
       },
     ]);
@@ -100,7 +102,8 @@ export function LabelsSettings({ config }: { config: Config }) {
         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
           Each label is its own yes/no question to Jev. An email can carry several labels or none.
           Write the description as a concrete condition (“from…”, “about…”, “asks the user to…”):
-          Jev reads it literally. Labels with “Move to Other” take mail out of Important.
+          Jev reads it literally. “Move to Other” takes mail out of Important unless another label
+          on it says “Keep in Important”, or it needs your reply.
         </p>
       </div>
 
@@ -133,15 +136,21 @@ export function LabelsSettings({ config }: { config: Config }) {
                 placeholder="Name, e.g. Investors"
                 className={`w-44 ${inputClass}`}
               />
-              <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 ml-2">
-                <input
-                  type="checkbox"
-                  checked={label.moveToOther}
-                  onChange={(e) => update(label.id, { moveToOther: e.target.checked })}
-                  className="rounded"
-                />
-                Move to Other
-              </label>
+              <select
+                aria-label={`Effect of ${label.name || "new label"}`}
+                value={label.routing}
+                onChange={(e) => {
+                  const routing = LabelRoutingSchema.safeParse(e.target.value);
+                  if (routing.success) update(label.id, { routing: routing.data });
+                }}
+                className={`ml-2 text-xs ${inputClass}`}
+              >
+                {LabelRoutingSchema.options.map((r) => (
+                  <option key={r} value={r}>
+                    {LABEL_ROUTING_LABELS[r]}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => setLabels((ls) => ls.filter((l) => l.id !== label.id))}
