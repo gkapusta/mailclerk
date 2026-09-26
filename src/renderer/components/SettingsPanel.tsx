@@ -88,25 +88,9 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const [isSavingGeneral, setIsSavingGeneral] = useState(false);
   // "saved" for transient success feedback, any other string is an error message
   const [generalSaveResult, setGeneralSaveResult] = useState<string | null>(null);
-  const [isExportingLogs, setIsExportingLogs] = useState(false);
-  const [exportLogsError, setExportLogsError] = useState<string | null>(null);
   const [isDefaultMailApp, setIsDefaultMailApp] = useState(false);
   const [isDefaultMailAppLoading, setIsDefaultMailAppLoading] = useState(false);
   const [defaultMailAppError, setDefaultMailAppError] = useState("");
-
-  // Updates state
-  const [appVersion, setAppVersion] = useState("");
-  const [updateStatus, setUpdateStatus] = useState<
-    | { state: "idle" }
-    | { state: "checking" }
-    | { state: "available"; version: string }
-    | { state: "downloading"; progress: number }
-    | { state: "downloaded"; version: string }
-    | { state: "error"; message: string }
-    | null
-  >(null);
-  const [githubToken, setGithubToken] = useState("");
-  const [allowPrereleaseUpdates, setAllowPrereleaseUpdates] = useState(false);
 
   // EA settings state
   const [eaEnabled, setEaEnabled] = useState(false);
@@ -233,8 +217,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       generalInitialized.current = true;
       setEnableSenderLookup(generalConfig.enableSenderLookup ?? true);
       setSyncDraftsToGmail(generalConfig.syncDraftsToGmail ?? false);
-      setGithubToken(generalConfig.githubToken ?? "");
-      setAllowPrereleaseUpdates(generalConfig.allowPrereleaseUpdates ?? false);
       const browser = generalConfig.agentBrowser;
       if (browser) {
         setBrowserEnabled(browser.enabled);
@@ -260,36 +242,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       setShowExoBranding(generalConfig.showExoBranding !== false);
     }
   }, [generalConfig]);
-
-  // Fetch app version and subscribe to update status on mount
-  useEffect(() => {
-    window.api.updates.getVersion().then((result: { success: boolean; data?: string }) => {
-      if (result.success && result.data) {
-        setAppVersion(result.data);
-      }
-    });
-
-    window.api.updates
-      .getStatus()
-      .then(
-        (result: {
-          success: boolean;
-          data?: { state: string; version?: string; progress?: number; message?: string };
-        }) => {
-          if (result.success && result.data && result.data.state !== "idle") {
-            setUpdateStatus(result.data as NonNullable<typeof updateStatus>);
-          }
-        },
-      );
-
-    const cleanup = window.api.updates.onStatusChanged(
-      (newStatus: NonNullable<typeof updateStatus>) => {
-        setUpdateStatus(newStatus);
-      },
-    );
-
-    return cleanup;
-  }, []);
 
   // Fetch calendar list when Calendar tab is shown
   useEffect(() => {
@@ -366,8 +318,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       const result = (await window.api.settings.set({
         enableSenderLookup,
         syncDraftsToGmail,
-        githubToken: githubToken || undefined,
-        allowPrereleaseUpdates,
       })) as { success: boolean; error?: string } | undefined;
       if (result?.success) {
         setGeneralSaveResult("saved");
@@ -381,19 +331,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       setGeneralSaveResult(error instanceof Error ? error.message : "Could not save settings.");
     } finally {
       setIsSavingGeneral(false);
-    }
-  };
-
-  const handleCheckForUpdates = async () => {
-    setUpdateStatus({ state: "checking" });
-    try {
-      const result = (await window.api.updates.check()) as { success: boolean; error?: string };
-      if (!result.success) {
-        setUpdateStatus({ state: "error", message: result.error || "Check failed" });
-      }
-      // On success, the persistent onStatusChanged listener handles the rest
-    } catch {
-      setUpdateStatus({ state: "error", message: "Failed to check for updates" });
     }
   };
 
@@ -1109,169 +1046,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
 
               {generalConfig && generalConfigFresh && <AiSettingsSection config={generalConfig} />}
 
-              {/* Updates */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="mb-3">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">Updates</h3>
-                  {appVersion && (
-                    <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      Current version: {appVersion}
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-3 mb-4">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={handleCheckForUpdates}
-                      disabled={
-                        updateStatus?.state === "checking" || updateStatus?.state === "downloading"
-                      }
-                      className="px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 border border-transparent dark:border-gray-600 disabled:opacity-50"
-                    >
-                      {updateStatus?.state === "checking" ? "Checking..." : "Check for Updates"}
-                    </button>
-                    {updateStatus?.state === "idle" && (
-                      <span className="text-sm text-gray-600 dark:text-gray-400">
-                        You're on the latest version.
-                      </span>
-                    )}
-                    {updateStatus?.state === "error" && (
-                      <span className="text-sm text-red-600 dark:text-red-400">
-                        {updateStatus.message}
-                      </span>
-                    )}
-                  </div>
-
-                  {updateStatus?.state === "available" && (
-                    <div className="flex items-center gap-3 bg-blue-50 dark:bg-blue-900/30 p-3 rounded-lg">
-                      <span className="text-sm text-blue-800 dark:text-blue-300">
-                        Version {updateStatus.version} is available
-                      </span>
-                      <button
-                        onClick={() => window.api.updates.download()}
-                        className="px-3 py-1 text-sm font-medium text-white bg-blue-600 dark:bg-blue-500 hover:bg-blue-700 dark:hover:bg-blue-600 rounded transition-colors"
-                      >
-                        Download
-                      </button>
-                    </div>
-                  )}
-
-                  {updateStatus?.state === "downloading" && (
-                    <div className="flex items-center gap-3 bg-blue-50 dark:bg-blue-900/30 p-3 rounded-lg">
-                      <svg
-                        className="w-4 h-4 text-blue-600 dark:text-blue-400 animate-spin flex-shrink-0"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                      >
-                        <circle
-                          className="opacity-25"
-                          cx="12"
-                          cy="12"
-                          r="10"
-                          stroke="currentColor"
-                          strokeWidth="4"
-                        />
-                        <path
-                          className="opacity-75"
-                          fill="currentColor"
-                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                        />
-                      </svg>
-                      <span className="text-sm text-blue-800 dark:text-blue-300">
-                        Downloading update...
-                      </span>
-                      <div className="flex-1 max-w-xs">
-                        <div className="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-1.5">
-                          <div
-                            className="bg-blue-600 dark:bg-blue-400 h-1.5 rounded-full transition-all duration-300"
-                            style={{ width: `${updateStatus.progress}%` }}
-                          />
-                        </div>
-                      </div>
-                      <span className="text-blue-600 dark:text-blue-400 text-sm tabular-nums">
-                        {updateStatus.progress}%
-                      </span>
-                    </div>
-                  )}
-
-                  {updateStatus?.state === "downloaded" && (
-                    <div className="flex items-center gap-3 bg-green-50 dark:bg-green-900/30 p-3 rounded-lg">
-                      <svg
-                        className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M5 13l4 4L19 7"
-                        />
-                      </svg>
-                      <span className="text-sm text-green-800 dark:text-green-300">
-                        Version {updateStatus.version} ready to install
-                      </span>
-                      <button
-                        onClick={() => window.api.updates.install()}
-                        className="px-3 py-1 text-sm font-medium text-white bg-green-600 dark:bg-green-500 hover:bg-green-700 dark:hover:bg-green-600 rounded transition-colors"
-                      >
-                        Restart Now
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    GitHub Token
-                  </label>
-                  <input
-                    type="password"
-                    value={githubToken}
-                    onChange={(e) => setGithubToken(e.target.value)}
-                    placeholder="ghp_..."
-                    className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                  />
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    Required for auto-updates from a private repo. Needs{" "}
-                    <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded">repo</code> scope or
-                    fine-grained{" "}
-                    <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded">contents:read</code>{" "}
-                    permission. Also used for private extension downloads.
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-200 dark:border-gray-600">
-                  <div>
-                    <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Pre-release updates
-                    </label>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                      Receive beta and release candidate builds before official release.
-                    </p>
-                  </div>
-                  <button
-                    role="switch"
-                    aria-checked={allowPrereleaseUpdates}
-                    aria-label="Pre-release updates"
-                    onClick={() => setAllowPrereleaseUpdates(!allowPrereleaseUpdates)}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      allowPrereleaseUpdates
-                        ? "bg-blue-600 dark:bg-blue-500"
-                        : "bg-gray-200 dark:bg-gray-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        allowPrereleaseUpdates ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
-
               {/* Sender Lookup Toggle */}
               <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
                 <div className="flex items-center justify-between mb-3">
@@ -1344,40 +1118,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                     />
                   </button>
                 </div>
-              </div>
-
-              {/* Troubleshooting */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">
-                  Troubleshooting
-                </h3>
-                <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
-                  Export log files to share with support. Email content is automatically redacted.
-                </p>
-                <button
-                  onClick={async () => {
-                    setIsExportingLogs(true);
-                    setExportLogsError(null);
-                    try {
-                      const result = (await window.api.settings.exportLogs()) as {
-                        success: boolean;
-                        error?: string;
-                      };
-                      if (!result?.success && result?.error) {
-                        setExportLogsError(result.error);
-                      }
-                    } finally {
-                      setIsExportingLogs(false);
-                    }
-                  }}
-                  disabled={isExportingLogs}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors disabled:opacity-50"
-                >
-                  {isExportingLogs ? "Exporting..." : "Export Logs"}
-                </button>
-                {exportLogsError && (
-                  <p className="text-sm text-red-600 dark:text-red-400 mt-2">{exportLogsError}</p>
-                )}
               </div>
 
               {/* Save button — disabled until config has loaded so a failed or

@@ -1,4 +1,4 @@
-import { ipcMain, nativeTheme, BrowserWindow, shell, dialog } from "electron";
+import { ipcMain, nativeTheme, BrowserWindow } from "electron";
 import Store from "electron-store";
 import {
   type AgentRoutes,
@@ -42,7 +42,6 @@ import {
   type SenderProfile,
 } from "../db";
 import { getEnrichmentBySender } from "../extensions/enrichment-store";
-import { autoUpdateService } from "../services/auto-updater";
 
 import { existsSync } from "fs";
 import { getDataDir } from "../data-dir";
@@ -258,20 +257,6 @@ export function registerSettingsIpc(): void {
       const newConfig: Config = { ...currentConfig, ...config };
       getStore().set("config", newConfig);
 
-      // If githubToken changed, propagate to auto-updater immediately
-      if ("githubToken" in config) {
-        autoUpdateService.setGitHubToken(newConfig.githubToken);
-      }
-
-      // If pre-release preference actually changed, propagate to auto-updater.
-      // Coerce with !! so undefined and false are treated as equivalent.
-      if (
-        "allowPrereleaseUpdates" in config &&
-        !!newConfig.allowPrereleaseUpdates !== !!currentConfig.allowPrereleaseUpdates
-      ) {
-        autoUpdateService.setAllowPrerelease(!!newConfig.allowPrereleaseUpdates);
-      }
-
       if ("openrouterApiKey" in config) {
         setOpenRouterApiKey(newConfig.openrouterApiKey);
         agentCoordinator.updateConfig({
@@ -347,66 +332,6 @@ export function registerSettingsIpc(): void {
       };
     }
   });
-
-  // Validate a GitHub PAT from the main process (renderer CSP blocks direct fetch)
-  ipcMain.handle(
-    "settings:validate-github-token",
-    async (_, token: string): Promise<IpcResponse<void>> => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
-      try {
-        const resp = await fetch("https://api.github.com/user", {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        if (!resp.ok) {
-          // 401 = bad token. 403 can be rate limiting OR bad token — check the
-          // x-ratelimit-remaining header to distinguish.
-          if (resp.status === 401) {
-            return {
-              success: false,
-              error: "Invalid GitHub token — please check that it hasn't expired or been revoked.",
-            };
-          }
-          if (resp.status === 403) {
-            const remaining = resp.headers.get("x-ratelimit-remaining");
-            if (remaining === "0") {
-              // Rate limited — allow saving, token may be valid
-              return { success: true, data: undefined };
-            }
-            return {
-              success: false,
-              error: "This token doesn't have access — please check the permissions.",
-            };
-          }
-          // Other non-2xx (5xx, 429, etc.) — allow saving, don't blame the token
-          return { success: true, data: undefined };
-        }
-        // Classic PATs return x-oauth-scopes; fine-grained PATs don't (header is absent).
-        // Only enforce repo scope for classic PATs where we can check.
-        const scopes = resp.headers.get("x-oauth-scopes");
-        if (scopes !== null) {
-          const hasRepo = scopes
-            .split(",")
-            .map((s) => s.trim())
-            .includes("repo");
-          if (!hasRepo) {
-            return {
-              success: false,
-              error:
-                "This token is missing the required 'repo' scope. Please create a new token with 'repo' selected.",
-            };
-          }
-        }
-        return { success: true, data: undefined };
-      } catch {
-        // Network error or timeout — allow saving anyway for offline setups
-        return { success: true, data: undefined };
-      } finally {
-        clearTimeout(timeout);
-      }
-    },
-  );
 
   // Get prompts — getConfig() already strips old format suffixes
   ipcMain.handle(
@@ -828,56 +753,4 @@ export function registerSettingsIpc(): void {
       }
     },
   );
-
-  // Export logs: zip the log directory and prompt the user to save
-  ipcMain.handle("settings:export-logs", async (): Promise<IpcResponse<void>> => {
-    try {
-      if (process.platform !== "darwin") {
-        return { success: false, error: "Log export is currently only supported on macOS." };
-      }
-
-      const { join } = await import("path");
-      const { readdirSync, mkdirSync } = await import("fs");
-      const { execFile } = await import("child_process");
-
-      const logDir = join(getDataDir(), "logs");
-      mkdirSync(logDir, { recursive: true });
-
-      const logFiles = readdirSync(logDir).filter((f) => f.endsWith(".log"));
-      if (logFiles.length === 0) {
-        return { success: false, error: "No log files found." };
-      }
-
-      const defaultName = `exo-logs-${new Date().toISOString().split("T")[0]}.zip`;
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        title: "Export Logs",
-        defaultPath: defaultName,
-        filters: [{ name: "Zip Archive", extensions: ["zip"] }],
-      });
-
-      if (canceled || !filePath) {
-        return { success: true, data: undefined };
-      }
-
-      // Use macOS ditto to create a zip of the logs directory
-      await new Promise<void>((resolve, reject) => {
-        execFile(
-          "ditto",
-          ["-c", "-k", "--sequesterRsrc", logDir, filePath],
-          { timeout: 30_000 },
-          (error) => {
-            if (error) reject(error);
-            else resolve();
-          },
-        );
-      });
-
-      // Reveal the exported file in Finder
-      shell.showItemInFolder(filePath);
-
-      return { success: true, data: undefined };
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : "Unknown error" };
-    }
-  });
 }

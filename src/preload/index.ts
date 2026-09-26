@@ -255,9 +255,6 @@ const api = {
     getEA: (): Promise<unknown> => ipcRenderer.invoke("settings:get-ea"),
     setEA: (eaConfig: { enabled: boolean; email?: string; name?: string }): Promise<unknown> =>
       ipcRenderer.invoke("settings:set-ea", eaConfig),
-    exportLogs: (): Promise<unknown> => ipcRenderer.invoke("settings:export-logs"),
-    validateGithubToken: (token: string): Promise<unknown> =>
-      ipcRenderer.invoke("settings:validate-github-token", token),
   },
 
   // Memory operations (persistent AI preferences)
@@ -1008,25 +1005,6 @@ const api = {
       return () => {
         ipcRenderer.off("mailto:open", handler);
       };
-    },
-  },
-
-  // Auto-updates
-  updates: {
-    getStatus: (): Promise<unknown> => ipcRenderer.invoke("updates:get-status"),
-    check: (): Promise<unknown> => ipcRenderer.invoke("updates:check"),
-    download: (): Promise<unknown> => ipcRenderer.invoke("updates:download"),
-    install: (): Promise<unknown> => ipcRenderer.invoke("updates:install"),
-    getVersion: (): Promise<unknown> => ipcRenderer.invoke("updates:get-version"),
-    onStatusChanged: (callback: (status: unknown) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, status: unknown) => callback(status);
-      ipcRenderer.on("updates:status-changed", handler);
-      return () => {
-        ipcRenderer.off("updates:status-changed", handler);
-      };
-    },
-    removeAllListeners: (): void => {
-      ipcRenderer.removeAllListeners("updates:status-changed");
     },
   },
 

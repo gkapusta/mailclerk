@@ -21,7 +21,6 @@ import { AgentsSidebar } from "./components/AgentsSidebar";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { KeyboardHints } from "./components/KeyboardHints";
 import { OfflineBanner } from "./components/OfflineBanner";
-import { UpdateBanner } from "./components/UpdateBanner";
 import { UndoSendToast } from "./components/UndoSendToast";
 import { UndoActionToast } from "./components/UndoActionToast";
 import { DraftEditLearnedToast } from "./components/DraftEditLearnedToast";
@@ -1909,8 +1908,6 @@ export default function App() {
               )}
             </div>
           )}
-          {/* Update indicator — inline next to account picker */}
-          <UpdateBanner />
         </div>
         <div className="titlebar-no-drag flex items-center space-x-2">
           {/* Search button */}

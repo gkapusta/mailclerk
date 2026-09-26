@@ -37,10 +37,8 @@ import { registerScheduledSendIpc } from "./ipc/scheduled-send.ipc";
 import { registerCalendarIpc } from "./ipc/calendar.ipc";
 import { registerAttachmentsIpc } from "./ipc/attachments.ipc";
 import { registerAgentIpc } from "./ipc/agent.ipc";
-import { registerUpdatesIpc } from "./ipc/updates.ipc";
 import { registerOnboardingIpc } from "./ipc/onboarding.ipc";
 import { registerFindIpc } from "./ipc/find.ipc";
-import { autoUpdateService } from "./services/auto-updater";
 import { agentCoordinator } from "./agents/agent-coordinator";
 import { initDatabase, closeDatabase, checkpointWal } from "./db";
 import { getExtensionHost } from "./extensions";
@@ -537,23 +535,8 @@ app.whenReady().then(async () => {
   registerCalendarIpc();
   registerAttachmentsIpc();
   registerAgentIpc();
-  registerUpdatesIpc();
   registerOnboardingIpc();
   registerFindIpc();
-
-  // Start auto-updater with config. Always set allowPrerelease (even to false)
-  // to override electron-updater's default which auto-enables for prerelease versions.
-  // Set before token so setGitHubToken's refreshFeedURL() picks up both values.
-  {
-    const config = getConfig();
-    autoUpdateService.setAllowPrerelease(!!config.allowPrereleaseUpdates, {
-      skipRefresh: !!config.githubToken,
-    });
-    if (config.githubToken) {
-      autoUpdateService.setGitHubToken(config.githubToken);
-    }
-    autoUpdateService.start();
-  }
 
   // Load and activate bundled extensions using inline manifests
   // (bypasses filesystem scanning — works in both dev and packaged builds)

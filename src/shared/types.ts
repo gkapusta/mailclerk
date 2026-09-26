@@ -597,8 +597,6 @@ export const ConfigSchema = z.object({
   signatures: z.array(SignatureSchema).optional(),
   showExoBranding: z.boolean().default(true),
   stylePrompt: z.string().optional(),
-  githubToken: z.string().optional(),
-  allowPrereleaseUpdates: z.boolean().optional(),
   agentBrowser: z
     .object({
       enabled: z.boolean().default(false),
