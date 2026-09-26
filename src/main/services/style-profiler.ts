@@ -161,12 +161,9 @@ export function computeCorrespondentProfile(
 
 /** Strip the standard email signature delimiter (-- ) and everything after it */
 function stripPlainTextSignature(text: string): string {
-  // Match "-- " on its own line (standard sig delimiter) or "—" dash variants
-  // Also strip "Sent by Exo" / "Sent from Exo" lines that may appear without delimiter
+  // Match "-- " on its own line (standard sig delimiter)
   const sigIndex = text.search(/\n-- ?\n/);
-  if (sigIndex !== -1) return text.slice(0, sigIndex).trim();
-  // Fallback: strip "Sent by Exo" branding line if present without delimiter
-  return text.replace(/\n*Sent (?:by|from) Exo\s*$/i, "").trim();
+  return (sigIndex !== -1 ? text.slice(0, sigIndex) : text).trim();
 }
 
 function truncateBody(bodyText: string, maxWords: number = 300): string {
