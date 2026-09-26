@@ -56,28 +56,23 @@ export const resolveClaudeCodeExecutable = (() => {
       // the `.` export and returns sdk.mjs, which gives us a stable anchor.
       const sdkEntryPath = moduleRequire.resolve("@anthropic-ai/claude-agent-sdk");
       const sdkReq = createRequire(sdkEntryPath);
-      const ext = process.platform === "win32" ? ".exe" : "";
       const base = "@anthropic-ai/claude-agent-sdk";
       const candidates =
-        process.platform === "android"
-          ? [`${base}-linux-${process.arch}-android`]
-          : process.platform === "linux"
-            ? // Match the SDK's K2 probe order: musl-first on a musl runtime,
-              // glibc-first on glibc. With both packages installed, the wrong
-              // ordering would land on an ELF that exec()s but fails to load
-              // its dynamic linker (musl-built binary on glibc, or vice versa).
-              isMuslRuntime()
-              ? [`${base}-linux-${process.arch}-musl`, `${base}-linux-${process.arch}`]
-              : [`${base}-linux-${process.arch}`, `${base}-linux-${process.arch}-musl`]
-            : [`${base}-${process.platform}-${process.arch}`];
+        process.platform === "linux"
+          ? // Match the SDK's K2 probe order: musl-first on a musl runtime,
+            // glibc-first on glibc. With both packages installed, the wrong
+            // ordering would land on an ELF that exec()s but fails to load
+            // its dynamic linker (musl-built binary on glibc, or vice versa).
+            isMuslRuntime()
+            ? [`${base}-linux-${process.arch}-musl`, `${base}-linux-${process.arch}`]
+            : [`${base}-linux-${process.arch}`, `${base}-linux-${process.arch}-musl`]
+          : [`${base}-${process.platform}-${process.arch}`];
 
       for (const candidate of candidates) {
         try {
-          const resolved = sdkReq.resolve(`${candidate}/claude${ext}`);
-          // Path-separator-aware rewrite: matches `/app.asar/` (POSIX) and
-          // `\app.asar\` (Windows). No-op when not inside an asar archive
-          // (dev runs, tests).
-          const unpacked = resolved.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
+          const resolved = sdkReq.resolve(`${candidate}/claude`);
+          // No-op when not inside an asar archive (dev runs).
+          const unpacked = resolved.replace("/app.asar/", "/app.asar.unpacked/");
           if (existsSync(unpacked)) {
             cached = unpacked;
             // Log here (not at every run() call) so the diagnostic fires once
@@ -229,7 +224,7 @@ export const resolveCodexExecutable = (() => {
         const codexReq = createRequire(moduleRequire.resolve("@openai/codex/package.json"));
         const pkgJson = codexReq.resolve(`${platformPackage}/package.json`);
         const binary = path.join(path.dirname(pkgJson), "vendor", triple, "bin", "codex");
-        const unpacked = binary.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
+        const unpacked = binary.replace("/app.asar/", "/app.asar.unpacked/");
         if (existsSync(unpacked)) cached = unpacked;
       } catch {
         // not installed — fall through to the SDK default

@@ -239,7 +239,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         return;
       }
 
-      // Cmd+F (macOS) / Ctrl+F (Windows/Linux) for find-in-page
+      // Cmd+F (macOS) / Ctrl+F (Linux) for find-in-page
       // Don't intercept Ctrl+F on macOS — it's Emacs cursor-forward in text inputs
       const isMac = navigator.platform.startsWith("Mac");
       if (e.key === "f" && (isMac ? e.metaKey : e.ctrlKey)) {

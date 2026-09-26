@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, nativeTheme } from "electron";
 import { join } from "path";
 import { readFileSync, existsSync, readdirSync } from "fs";
-import { electronApp, optimizer, is } from "@electron-toolkit/utils";
+import { optimizer, is } from "@electron-toolkit/utils";
 import Store from "electron-store";
 
 import { getDataDir } from "./data-dir";
@@ -229,7 +229,7 @@ if (envFile) {
 // Pending mailto URL received before the window was ready
 let pendingMailtoUrl: string | null = null;
 
-// Request single-instance lock so second-instance event works (Windows/Linux mailto handling).
+// Request single-instance lock so second-instance event works (Linux mailto handling).
 // On macOS, open-url handles this instead.
 if (process.platform !== "darwin") {
   const gotTheLock = app.requestSingleInstanceLock();
@@ -355,7 +355,7 @@ app.on("open-url", (event, url) => {
   }
 });
 
-// Windows/Linux: second-instance fires when another instance is launched with args.
+// Linux: second-instance fires when another instance is launched with args.
 // Always focus the existing window so re-launching the app brings it to the front.
 app.on("second-instance", (_event, argv) => {
   const wins = BrowserWindow.getAllWindows();
@@ -418,9 +418,6 @@ app.whenReady().then(async () => {
   // Migrate tokens/credentials from old ~/.config/exo/ path (macOS only)
   const { migrateOldConfigIfNeeded } = await import("./services/gmail-client");
   await migrateOldConfigIfNeeded();
-
-  // Set app user model id for windows
-  electronApp.setAppUserModelId("com.exo.app");
 
   // Set dock icon on macOS (especially for dev mode where packaged icon isn't used).
   if (process.platform === "darwin" && app.dock) {
