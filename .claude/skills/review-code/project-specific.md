@@ -18,7 +18,6 @@ Key type boundaries to verify:
 
 This is the #1 bug source. ~100+ IPC channels but `IpcChannels` type covers only ~12.
 
-- **Demo mode**: Every IPC handler needs `if (useFakeData)` early return or e2e tests crash
 - **Event coverage**: Main emits `sync:new-emails`, `sync:emails-removed`, `sync:emails-updated`, `sync:status-change`, `sync:action-failed`, `sync:action-succeeded` — each needs a matching `App.tsx` listener
 - **Response shapes**: Some handlers return `{ data }`, others `{ queued: true }` — consumers must handle both
 - **camelCase/snake_case**: `DashboardEmail` (camelCase) ↔ `AnalysisResult` (snake_case), converted in IPC handlers. New fields need conversion in both directions.
@@ -95,7 +94,6 @@ This is the #2 bug category. The core issue: draft operations that don't spread 
 - IPC event handlers must filter by `accountId`
 - `selectedThreadIds` must clear on account switch
 - Use `currentAccountId` from store, not `accounts[0]`
-- Demo mode: DB uses `me@example.com` but handler returns `demo@example.com`
 - Type confusion: `Account` vs `AccountRecord` vs `AccountInfo`
 - Unsnoozed return times map grows unbounded
 

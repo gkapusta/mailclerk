@@ -59,7 +59,7 @@ function UndoSendToastItem({ item }: { item: UndoSendItem }) {
     if (item.archiveThreadId) {
       // Optimistically remove the thread from the local store. The IPC handler
       // only broadcasts sync:emails-removed in the online-success path, so we
-      // can't rely on it for demo mode, offline mode, or the queued path.
+      // can't rely on it for offline mode or the queued path.
       // Use removeEmailsAndAdvance (not removeEmails) when the archived thread
       // is currently selected — otherwise split view keeps the now-stale
       // selection and shows a blank detail pane.

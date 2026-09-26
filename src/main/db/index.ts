@@ -36,14 +36,7 @@ let db: DatabaseInstance | null = null;
 export function initDatabase(): DatabaseInstance {
   if (db) return db;
 
-  const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-  const isTestMode = process.env.EXO_TEST_MODE === "true";
-  // Per-worker database isolation for parallel E2E tests
-  const workerSuffix =
-    (isDemoMode || isTestMode) && process.env.TEST_WORKER_INDEX
-      ? `-w${process.env.TEST_WORKER_INDEX}`
-      : "";
-  const dbFilename = isDemoMode || isTestMode ? `exo-demo${workerSuffix}.db` : "exo.db";
+  const dbFilename = "exo.db";
 
   const userDataPath = getDataDir();
   const dbDir = join(userDataPath, "data");
@@ -54,7 +47,7 @@ export function initDatabase(): DatabaseInstance {
   }
 
   const dbPath = join(dbDir, dbFilename);
-  log.info(`[DB] Using database: ${dbPath}${isDemoMode || isTestMode ? " (demo/test mode)" : ""}`);
+  log.info(`[DB] Using database: ${dbPath}`);
   db = new Database(dbPath);
 
   // Enable WAL mode for better concurrent access

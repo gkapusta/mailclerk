@@ -10,7 +10,6 @@ import {
   type DashboardEmail,
   type Email,
 } from "../../shared/types";
-import { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } from "../demo/fake-inbox";
 import {
   learnFromPriorityOverrideWithReason,
   learnFromPriorityOverrideInferred,
@@ -19,10 +18,6 @@ import { stripQuotedContent } from "../services/strip-quoted-content";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("analysis-ipc");
-
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
 
 // Per-account learning queue to prevent race conditions on concurrent overrides
 const learningQueues = new Map<string, Promise<void>>();
@@ -74,33 +69,6 @@ export function registerAnalysisIpc(): void {
   ipcMain.handle(
     "analysis:analyze",
     async (_, { emailId }: { emailId: string }): Promise<IpcResponse<DashboardEmail>> => {
-      // In demo mode, return pre-computed analysis
-      if (useFakeData) {
-        const email = DEMO_INBOX_EMAILS.find((e) => e.id === emailId);
-        if (!email) {
-          return { success: false, error: "Email not found in demo data" };
-        }
-
-        const expectedAnalysis = DEMO_EXPECTED_ANALYSIS[emailId];
-        if (!expectedAnalysis) {
-          return { success: false, error: "No analysis available for this demo email" };
-        }
-
-        // Simulate a slight delay like real analysis would have
-        await new Promise((resolve) => setTimeout(resolve, 500));
-
-        const dashboardEmail: DashboardEmail = {
-          ...email,
-          analysis: {
-            needsReply: expectedAnalysis.needsReply,
-            reason: expectedAnalysis.reason,
-            analyzedAt: Date.now(),
-          },
-        };
-
-        return { success: true, data: dashboardEmail };
-      }
-
       try {
         const email = getEmail(emailId);
         if (!email) {
@@ -145,28 +113,6 @@ export function registerAnalysisIpc(): void {
   ipcMain.handle(
     "analysis:analyze-batch",
     async (_, { emailIds }: { emailIds: string[] }): Promise<IpcResponse<DashboardEmail[]>> => {
-      // In demo mode, return pre-computed analysis for all
-      if (useFakeData) {
-        const results: DashboardEmail[] = [];
-        for (const emailId of emailIds) {
-          const email = DEMO_INBOX_EMAILS.find((e) => e.id === emailId);
-          if (!email) continue;
-
-          const expectedAnalysis = DEMO_EXPECTED_ANALYSIS[emailId];
-          results.push({
-            ...email,
-            analysis: expectedAnalysis
-              ? {
-                  needsReply: expectedAnalysis.needsReply,
-                  reason: expectedAnalysis.reason,
-                  analyzedAt: Date.now(),
-                }
-              : undefined,
-          });
-        }
-        return { success: true, data: results };
-      }
-
       try {
         const analyzerInstance = getAnalyzer();
         const results: DashboardEmail[] = [];

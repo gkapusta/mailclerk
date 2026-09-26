@@ -18,10 +18,6 @@ import { createLogger } from "../services/logger";
 
 const log = createLogger("archive-ready-ipc");
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
 let analyzer: ArchiveReadyAnalyzer | null = null;
 
 function getAnalyzer(): ArchiveReadyAnalyzer {
@@ -119,16 +115,6 @@ export function registerArchiveReadyIpc(): void {
       _,
       { threadId, accountId }: { threadId: string; accountId: string },
     ): Promise<IpcResponse<{ isReady: boolean; reason: string }>> => {
-      if (useFakeData) {
-        return {
-          success: true,
-          data: {
-            isReady: true,
-            reason: "Demo mode - marked as ready",
-          },
-        };
-      }
-
       try {
         const threadEmails = getEmailsByThread(threadId, accountId);
         if (threadEmails.length === 0) {
@@ -165,10 +151,6 @@ export function registerArchiveReadyIpc(): void {
       _,
       { accountId }: { accountId: string },
     ): Promise<IpcResponse<{ analyzed: number; ready: number }>> => {
-      if (useFakeData) {
-        return { success: true, data: { analyzed: 0, ready: 0 } };
-      }
-
       try {
         const threadMap = groupInboxEmailsByThread(accountId);
         const alreadyAnalyzed = getAnalyzedArchiveThreadIds(accountId);
@@ -258,24 +240,6 @@ export function registerArchiveReadyIpc(): void {
       _,
       { threadId, accountId }: { threadId: string; accountId: string },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        const threadEmails = getEmailsByThread(threadId, accountId);
-        // Remove all emails in the thread (including SENT) so no ghost threads remain
-        const removedIds = threadEmails.map((e) => e.id);
-        for (const email of threadEmails) {
-          updateEmailLabelIds(
-            email.id,
-            (email.labelIds || []).filter((l: string) => l !== "INBOX"),
-          );
-        }
-        dismissArchiveReady(threadId, accountId);
-        const win = getMainWindow();
-        if (win && removedIds.length > 0) {
-          win.webContents.send("sync:emails-removed", { accountId, emailIds: removedIds });
-        }
-        return { success: true, data: undefined };
-      }
-
       try {
         const client = getEmailSyncService().getClientForAccount(accountId);
         if (!client) {
@@ -331,32 +295,6 @@ export function registerArchiveReadyIpc(): void {
   ipcMain.handle(
     "archive-ready:archive-all",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<{ archived: number }>> => {
-      if (useFakeData) {
-        const readyRows = getArchiveReadyThreads(accountId);
-        const allRemovedIds: string[] = [];
-
-        for (const row of readyRows) {
-          const threadEmails = getEmailsByThread(row.threadId, accountId);
-          // Remove all emails in thread (including SENT) so no ghost threads remain
-          for (const email of threadEmails) {
-            updateEmailLabelIds(
-              email.id,
-              (email.labelIds || []).filter((l: string) => l !== "INBOX"),
-            );
-            allRemovedIds.push(email.id);
-          }
-          dismissArchiveReady(row.threadId, accountId);
-        }
-
-        // Notify renderer so emails disappear from the inbox
-        const win = getMainWindow();
-        if (win && allRemovedIds.length > 0) {
-          win.webContents.send("sync:emails-removed", { accountId, emailIds: allRemovedIds });
-        }
-
-        return { success: true, data: { archived: readyRows.length } };
-      }
-
       try {
         const client = getEmailSyncService().getClientForAccount(accountId);
         if (!client) {

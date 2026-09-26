@@ -17,10 +17,6 @@ import { createLogger } from "./logger";
 
 const log = createLogger("gmail-draft-sync");
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
 /**
  * Create (or replace) a Gmail draft for the given email.
  * If oldGmailDraftId is provided, that draft is deleted first.
@@ -40,8 +36,6 @@ export async function syncDraftToGmail(
   composeMode?: string,
   forwardTo?: string[],
 ): Promise<void> {
-  if (useFakeData) return;
-
   try {
     const syncEnabled = getConfig().syncDraftsToGmail;
 
@@ -172,8 +166,6 @@ export function saveDraftAndSync(
  * Fire-and-forget safe — never throws.
  */
 export async function deleteGmailDraftById(accountId: string, gmailDraftId: string): Promise<void> {
-  if (useFakeData) return;
-
   try {
     const client = await getClient(accountId || "default");
     await client.deleteDraft(gmailDraftId);
@@ -190,8 +182,6 @@ export async function deleteGmailDraftById(accountId: string, gmailDraftId: stri
 export async function deleteGmailDraftsBatch(
   drafts: Array<{ gmailDraftId: string; accountId: string }>,
 ): Promise<void> {
-  if (useFakeData) return;
-
   await Promise.allSettled(drafts.map((d) => deleteGmailDraftById(d.accountId, d.gmailDraftId)));
 }
 

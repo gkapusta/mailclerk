@@ -4,10 +4,6 @@ import { emailSyncService, type AccountInfo } from "../services/email-sync";
 import { getAccounts, saveAccount } from "../db";
 import type { IpcResponse, OnboardingSyncResult } from "../../shared/types";
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
 // Store clients created during onboarding so sync:init can reuse them
 const onboardingClients: Map<string, GmailClient> = new Map();
 // Track actively running syncs (separate from client cache which persists after success)
@@ -31,21 +27,6 @@ export function registerOnboardingIpc(): void {
   ipcMain.handle(
     "onboarding:initial-sync",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<OnboardingSyncResult>> => {
-      if (useFakeData) {
-        return {
-          success: true,
-          data: {
-            accountId,
-            email: "me@example.com",
-            totalSynced: 0,
-            totalInboxCount: 0,
-            oldMarked: 0,
-            recentCount: 0,
-            recentEmailIds: [],
-          },
-        };
-      }
-
       // Guard against concurrent onboarding (e.g. double-click retry while sync is running)
       if (onboardingSyncInProgress.has(accountId)) {
         return { success: false, error: "Onboarding already in progress for this account" };
@@ -109,10 +90,6 @@ export function registerOnboardingIpc(): void {
       _,
       { accountId, recentEmailIds }: { accountId: string; recentEmailIds: string[] },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         await emailSyncService.startAfterOnboarding(accountId, recentEmailIds);
         return { success: true, data: undefined };

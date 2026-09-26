@@ -79,7 +79,6 @@
       "Bash(git -C :* pull:*)",
       "Bash(git -C :* merge:*)",
       "Bash(git -C :* log:*)",
-      "Bash(EXO_DEMO_MODE=true npm run dev:*)",
       "WebSearch",
       "WebFetch(domain:*)",
       "Web Search(*)",

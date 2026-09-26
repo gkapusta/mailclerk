@@ -12,9 +12,6 @@ import type {
 import type { DashboardEmail } from "../../../shared/types";
 import { findAllCalendarAccounts } from "./google-calendar-client";
 
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-
 export function createCalendarProvider(context: ExtensionContext): EnrichmentProvider {
   return {
     id: "calendar-events",
@@ -30,15 +27,6 @@ export function createCalendarProvider(context: ExtensionContext): EnrichmentPro
       _threadEmails: DashboardEmail[],
     ): Promise<EnrichmentData | null> {
       context.logger.info("Checking calendar access");
-
-      if (isDemoMode || isTestMode) {
-        return {
-          extensionId: "calendar",
-          panelId: "day-view",
-          data: { hasCalendarAccess: true },
-          expiresAt: Date.now() + 60 * 60 * 1000,
-        };
-      }
 
       const calendarAccounts = await findAllCalendarAccounts();
 

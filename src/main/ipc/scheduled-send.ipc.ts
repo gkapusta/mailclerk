@@ -24,10 +24,6 @@ import { createLogger } from "../services/logger";
 
 const log = createLogger("scheduled-send-ipc");
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
 function rowToScheduledMessage(row: ScheduledMessageRow): ScheduledMessage {
   return {
     id: row.id,
@@ -59,32 +55,6 @@ export function registerScheduledSendIpc(): void {
       _,
       options: SendMessageOptions & { accountId: string; scheduledAt: number },
     ): Promise<IpcResponse<ScheduledMessage>> => {
-      if (useFakeData) {
-        log.info(
-          { to: options.to, scheduledAt: new Date(options.scheduledAt).toISOString() },
-          "[DEMO] Scheduling message",
-        );
-        const msg: ScheduledMessage = {
-          id: `demo-scheduled-${Date.now()}`,
-          accountId: options.accountId,
-          type: options.threadId ? "reply" : "send",
-          threadId: options.threadId,
-          to: options.to,
-          cc: options.cc,
-          bcc: options.bcc,
-          subject: options.subject,
-          bodyHtml: options.bodyHtml || "",
-          bodyText: options.bodyText,
-          inReplyTo: options.inReplyTo,
-          references: options.references,
-          scheduledAt: options.scheduledAt,
-          status: "scheduled",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        return { success: true, data: msg };
-      }
-
       try {
         // Augment recipientNames from thread context and format addresses
         let recipientNames = options.recipientNames;

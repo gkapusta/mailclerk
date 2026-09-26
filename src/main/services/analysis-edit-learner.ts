@@ -285,11 +285,6 @@ export async function learnFromPriorityOverrideInferred(
  * Use Claude to extract generalizable observations from a priority override.
  */
 async function analyzeOverride(override: AnalysisOverride): Promise<AnalysisObservation[] | null> {
-  // Skip API call in test/demo mode
-  if (process.env.EXO_TEST_MODE === "true" || process.env.EXO_DEMO_MODE === "true") {
-    return null;
-  }
-
   // Learning runs on the analysis backend, sized for the task.
   const { provider, model } = getFeatureModelConfig("analysis", "sonnet");
 
@@ -387,11 +382,6 @@ async function matchAnalysisDraftMemories(
   observations: AnalysisObservation[],
   draftMemories: DraftMemory[],
 ): Promise<Array<{ observationIndex: number; matchedDraftMemoryId: string | null }>> {
-  // Skip API call in test/demo mode
-  if (process.env.EXO_TEST_MODE === "true" || process.env.EXO_DEMO_MODE === "true") {
-    return observations.map((_, i) => ({ observationIndex: i, matchedDraftMemoryId: null }));
-  }
-
   // Learning runs on the analysis backend, sized for the task.
   const { provider, model } = getFeatureModelConfig("analysis", "sonnet");
 
@@ -449,11 +439,6 @@ async function classifyScope(
   senderEmail: string,
   senderDomain: string,
 ): Promise<{ scope: MemoryScope; scopeValue: string | null }> {
-  // Skip API call in test/demo mode — default to person scope
-  if (process.env.EXO_TEST_MODE === "true" || process.env.EXO_DEMO_MODE === "true") {
-    return { scope: "person", scopeValue: senderEmail.toLowerCase() };
-  }
-
   // Learning runs on the analysis backend, sized for the task.
   const { provider, model } = getFeatureModelConfig("analysis", "haiku");
 

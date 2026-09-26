@@ -374,13 +374,9 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // Deduplicate by thread — only draft for the newest email per thread, since one
     // draft reply per thread is all that's needed.
     const autoDraft = config.autoDraft;
-    const isTestMode = process.env.EXO_TEST_MODE === "true";
-    const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-    const skipAgentDrafts = autoDraft?.enabled === false || isTestMode || isDemoMode;
+    const skipAgentDrafts = autoDraft?.enabled === false;
     if (skipAgentDrafts) {
-      if (autoDraft?.enabled === false)
-        log.info("[Prefetch] Auto-drafting disabled in config — skipping agent drafts");
-      if (isTestMode || isDemoMode) log.info("[Prefetch] Test/demo mode — skipping agent drafts");
+      log.info("[Prefetch] Auto-drafting disabled in config — skipping agent drafts");
     }
     const candidateEmails = skipAgentDrafts
       ? []
@@ -849,18 +845,14 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
 
       if (result.needs_reply && (!email.labelIds || email.labelIds.includes("INBOX"))) {
         // Queue agent-mode draft only for inbox emails (skip archived/trashed).
-        // Treat NULL labelIds as inbox (demo mode emails have no labels).
+        // Treat NULL labelIds as inbox.
         // Respect autoDraft config: skip if disabled.
         // Deduplicate by thread: only queue the most recent email per thread,
         // since the agent drafting system operates on the whole thread.
         const autoDraftConfig = config.autoDraft;
         const autoDraftAllowed = autoDraftConfig?.enabled !== false;
-        const isTest = process.env.EXO_TEST_MODE === "true";
-        const isDemo = process.env.EXO_DEMO_MODE === "true";
         if (
           autoDraftAllowed &&
-          !isTest &&
-          !isDemo &&
           !this.processedDrafts.has(emailId) &&
           !this.isThreadAlreadyQueuedForDraft(email.threadId)
         ) {
@@ -1077,15 +1069,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // could re-add a previously-completed email to processedDrafts during the window
     // between forceQueueAgentDraft() clearing it and the task actually running.
     if (this.processedDrafts.has(emailId) && !this.forceQueuedDrafts.has(emailId)) return;
-
-    // Skip in test/demo mode — agent worker may not be available or we shouldn't make real API calls
-    const isTestMode = process.env.EXO_TEST_MODE === "true";
-    const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-    if (isTestMode || isDemoMode) {
-      this.processedDrafts.add(emailId);
-      this.markAgentDraftDone(emailId, "completed");
-      return;
-    }
 
     const email = getEmail(emailId);
     if (!email || email.draft) {
@@ -1437,10 +1420,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     if (this.agentDraftItems.has(emailId)) return;
     if (this.queue.some((t) => t.type === "agent-draft" && t.emailId === emailId)) return;
     if (this.agentDraftBacklog.some((t) => t.emailId === emailId)) return;
-
-    const isTest = process.env.EXO_TEST_MODE === "true";
-    const isDemo = process.env.EXO_DEMO_MODE === "true";
-    if (isTest || isDemo) return;
 
     // Clear and re-set thread tracking only when we actually queue
     const email = getEmail(emailId);

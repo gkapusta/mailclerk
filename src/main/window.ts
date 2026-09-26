@@ -18,9 +18,6 @@ export function getIconPath(): string {
 
 let mainWindow: BrowserWindow | null = null;
 
-// Check if running in test/headless mode
-const isTestMode = process.env.NODE_ENV === "test" || process.env.EXO_HEADLESS === "true";
-
 // Resolve initial background color from persisted theme to prevent white flash
 function getInitialBackgroundColor(): string {
   try {
@@ -45,10 +42,6 @@ export function createWindow(): BrowserWindow {
     trafficLightPosition: { x: 15, y: 15 },
     backgroundColor: getInitialBackgroundColor(),
     icon: getIconPath(),
-    // Prevent Chromium from throttling timers in hidden windows during tests.
-    // Without this, setTimeout-based logic (e.g. undo-send toast auto-dismiss)
-    // gets frozen indefinitely when the window is never shown.
-    ...(isTestMode && { backgroundThrottling: false }),
     webPreferences: {
       preload: join(__dirname, "../preload/index.mjs"),
       sandbox: false, // ESM preload requires sandbox disabled
@@ -61,10 +54,7 @@ export function createWindow(): BrowserWindow {
   });
 
   mainWindow.on("ready-to-show", () => {
-    // Don't show window in test/headless mode
-    if (!isTestMode) {
-      mainWindow?.show();
-    }
+    mainWindow?.show();
   });
 
   // Intercept keyboard shortcuts before they reach the page.

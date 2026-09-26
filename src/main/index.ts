@@ -231,10 +231,7 @@ let pendingMailtoUrl: string | null = null;
 
 // Request single-instance lock so second-instance event works (Windows/Linux mailto handling).
 // On macOS, open-url handles this instead.
-// Skip in test/demo mode — E2E tests launch multiple Electron instances in parallel,
-// and the lock would cause all but the first to exit immediately.
-const isTestMode = process.env.EXO_DEMO_MODE === "true" || process.env.NODE_ENV === "test";
-if (process.platform !== "darwin" && !isTestMode) {
+if (process.platform !== "darwin") {
   const gotTheLock = app.requestSingleInstanceLock();
   if (!gotTheLock) {
     app.exit(0);
@@ -426,14 +423,8 @@ app.whenReady().then(async () => {
   electronApp.setAppUserModelId("com.exo.app");
 
   // Set dock icon on macOS (especially for dev mode where packaged icon isn't used).
-  // In headless mode, hide the dock icon entirely so launching the app for CDP-based
-  // testing doesn't pop a dock icon or steal focus from the user.
   if (process.platform === "darwin" && app.dock) {
-    if (process.env.EXO_HEADLESS === "true" || process.env.NODE_ENV === "test") {
-      app.dock.hide();
-    } else {
-      app.dock.setIcon(getIconPath());
-    }
+    app.dock.setIcon(getIconPath());
   }
 
   // Initialize network monitor

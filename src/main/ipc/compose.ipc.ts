@@ -37,10 +37,6 @@ import { createLogger } from "../services/logger";
 
 const log = createLogger("compose-ipc");
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
 /**
  * Queue a message to the outbox for offline sending
  */
@@ -297,39 +293,6 @@ export function registerComposeIpc(): void {
       _,
       options: SendMessageOptions & { accountId: string },
     ): Promise<IpcResponse<SendMessageResult>> => {
-      if (useFakeData) {
-        log.info({ to: options.to }, "[DEMO] Sending message");
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        // Still trigger draft-edit learning in demo mode so we can test it
-        if (options.threadId && !options.isForward) {
-          learnFromDraftEdit({
-            threadId: options.threadId,
-            accountId: options.accountId,
-            sentBodyHtml: options.bodyHtml || "",
-            sentBodyText: options.bodyText,
-          })
-            .then((result) => {
-              if (result && (result.promoted.length > 0 || result.draftMemoriesCreated > 0)) {
-                log.info(
-                  `[DEMO] Draft edit learning: ${result.promoted.length} promoted, ${result.draftMemoriesCreated} draft memories created/voted`,
-                );
-                notifyDraftEditLearned({
-                  promoted: result.promoted,
-                  draftMemoriesCreated: result.draftMemoriesCreated,
-                  draftMemoryIds: result.draftMemoryIds,
-                });
-              }
-            })
-            .catch((err) => {
-              log.error({ err: err }, "[DEMO] Draft edit learning failed");
-            });
-        }
-        return {
-          success: true,
-          data: { id: `demo-sent-${Date.now()}`, threadId: `demo-thread-${Date.now()}` },
-        };
-      }
-
       // Augment recipientNames from thread context so MIME addresses include display names.
       // Build a new options object to avoid mutating the IPC argument.
       if (options.threadId) {
@@ -521,12 +484,6 @@ export function registerComposeIpc(): void {
       _,
       { localDraftId, accountId }: { localDraftId: string; accountId: string },
     ): Promise<IpcResponse<{ gmailDraftId: string }>> => {
-      if (useFakeData) {
-        log.info("[DEMO] Saving Gmail draft");
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        return { success: true, data: { gmailDraftId: `demo-gmail-draft-${Date.now()}` } };
-      }
-
       try {
         const draft = getLocalDraft(localDraftId);
         if (!draft) {
@@ -570,15 +527,6 @@ export function registerComposeIpc(): void {
       _,
       { gmailDraftId, accountId }: { gmailDraftId: string; accountId: string },
     ): Promise<IpcResponse<{ id: string; threadId: string }>> => {
-      if (useFakeData) {
-        log.info({ gmailDraftId }, "[DEMO] Sending Gmail draft");
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        return {
-          success: true,
-          data: { id: `demo-sent-${Date.now()}`, threadId: `demo-thread-${Date.now()}` },
-        };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -610,10 +558,6 @@ export function registerComposeIpc(): void {
       _,
       { accountId, maxResults }: { accountId: string; maxResults?: number },
     ): Promise<IpcResponse<GmailDraft[]>> => {
-      if (useFakeData) {
-        return { success: true, data: [] };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -639,10 +583,6 @@ export function registerComposeIpc(): void {
       _,
       { gmailDraftId, accountId }: { gmailDraftId: string; accountId: string },
     ): Promise<IpcResponse<GmailDraft | null>> => {
-      if (useFakeData) {
-        return { success: true, data: null };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -668,11 +608,6 @@ export function registerComposeIpc(): void {
       _,
       { gmailDraftId, accountId }: { gmailDraftId: string; accountId: string },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info({ gmailDraftId }, "[DEMO] Deleting Gmail draft");
-        return { success: true, data: undefined };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -708,7 +643,7 @@ export function registerComposeIpc(): void {
         const replyInfo = extractReplyInfo(email, mode, account?.email);
 
         // Try to get actual Message-ID and References headers from Gmail
-        if (!useFakeData && replyInfo) {
+        if (replyInfo) {
           const syncService = getEmailSyncService();
           const client = syncService.getClientForAccount(accountId);
           if (client) {
@@ -743,11 +678,6 @@ export function registerComposeIpc(): void {
       _,
       { messageId, accountId }: { messageId: string; accountId: string },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info({ messageId }, "[DEMO] Archiving message");
-        return { success: true, data: undefined };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -772,11 +702,6 @@ export function registerComposeIpc(): void {
       _,
       { messageId, accountId }: { messageId: string; accountId: string },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info({ messageId }, "[DEMO] Trashing message");
-        return { success: true, data: undefined };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -801,11 +726,6 @@ export function registerComposeIpc(): void {
       _,
       { messageId, accountId, starred }: { messageId: string; accountId: string; starred: boolean },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info({ messageId, starred }, "[DEMO] Setting star");
-        return { success: true, data: undefined };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -830,11 +750,6 @@ export function registerComposeIpc(): void {
       _,
       { messageId, accountId, read }: { messageId: string; accountId: string; read: boolean },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info({ messageId, read }, "[DEMO] Setting read");
-        return { success: true, data: undefined };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);

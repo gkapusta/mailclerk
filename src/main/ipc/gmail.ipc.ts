@@ -4,14 +4,9 @@ import { saveEmail, getEmailIds, getInboxEmails, getEmail, saveAccount, getAccou
 import { getAiBackendStatus } from "../services/ai-backend-status";
 import { getConfig } from "./settings.ipc";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
-import { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } from "../demo/fake-inbox";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("gmail-ipc");
-
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
 
 const gmailClients = new Map<string, GmailClient>();
 
@@ -61,18 +56,6 @@ export function registerGmailIpc(): void {
         hasLlmProvider: boolean;
       }>
     > => {
-      // In demo/test mode, always return authenticated
-      if (useFakeData) {
-        return {
-          success: true,
-          data: {
-            hasCredentials: true,
-            hasTokens: true,
-            hasLlmProvider: true,
-          },
-        };
-      }
-
       try {
         const client = new GmailClient();
         // Any one working backend is enough to use the app; Settings → AI
@@ -103,10 +86,6 @@ export function registerGmailIpc(): void {
       _,
       { clientId, clientSecret }: { clientId: string; clientSecret: string },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         const client = new GmailClient();
         await client.saveCredentials(clientId, clientSecret);
@@ -122,10 +101,6 @@ export function registerGmailIpc(): void {
 
   // Start OAuth flow
   ipcMain.handle("gmail:start-oauth", async (): Promise<IpcResponse<void>> => {
-    if (useFakeData) {
-      return { success: true, data: undefined };
-    }
-
     try {
       // Reset clients to force re-auth
       gmailClients.clear();
@@ -172,40 +147,13 @@ export function registerGmailIpc(): void {
     }
   });
 
-  // Fetch emails (all inbox or demo data)
+  // Fetch inbox emails
   ipcMain.handle(
     "gmail:fetch-unread",
     async (
       _,
       { maxResults, accountId }: { maxResults?: number; accountId?: string },
     ): Promise<IpcResponse<DashboardEmail[]>> => {
-      // In demo/test mode, return fake emails merged with DB state (drafts, analysis)
-      if (useFakeData) {
-        const currentInbox = getInboxEmails(accountId || "default");
-        const dbMap = new Map(currentInbox.map((e) => [e.id, e]));
-        const fakeEmails: DashboardEmail[] = DEMO_INBOX_EMAILS.slice(0, maxResults || 100)
-          .filter((email) => dbMap.has(email.id))
-          .map((email) => {
-            const dbEmail = dbMap.get(email.id)!;
-            const expectedAnalysis = DEMO_EXPECTED_ANALYSIS[email.id];
-            return {
-              ...email,
-              accountId: accountId || "default",
-              analysis:
-                dbEmail.analysis ??
-                (expectedAnalysis
-                  ? {
-                      needsReply: expectedAnalysis.needsReply,
-                      reason: expectedAnalysis.reason,
-                      analyzedAt: Date.now(),
-                    }
-                  : undefined),
-              draft: dbEmail.draft,
-            };
-          });
-        return { success: true, data: fakeEmails };
-      }
-
       try {
         const resolvedAccountId = resolveTargetAccountId(accountId);
         const client = await getClient(resolvedAccountId);
@@ -249,28 +197,6 @@ export function registerGmailIpc(): void {
   ipcMain.handle(
     "gmail:get-email",
     async (_, { emailId }: { emailId: string }): Promise<IpcResponse<DashboardEmail>> => {
-      // In demo mode, find from fake emails
-      if (useFakeData) {
-        const email = DEMO_INBOX_EMAILS.find((e) => e.id === emailId);
-        if (!email) {
-          return { success: false, error: "Email not found" };
-        }
-        const expectedAnalysis = DEMO_EXPECTED_ANALYSIS[email.id];
-        return {
-          success: true,
-          data: {
-            ...email,
-            analysis: expectedAnalysis
-              ? {
-                  needsReply: expectedAnalysis.needsReply,
-                  reason: expectedAnalysis.reason,
-                  analyzedAt: Date.now(),
-                }
-              : undefined,
-          },
-        };
-      }
-
       try {
         const email = getEmail(emailId);
         if (!email) {
@@ -299,19 +225,6 @@ export function registerGmailIpc(): void {
         accountId,
       }: { emailId: string; body: string; cc?: string[]; bcc?: string[]; accountId?: string },
     ): Promise<IpcResponse<{ draftId: string }>> => {
-      // In demo mode, simulate draft creation
-      if (useFakeData) {
-        log.info(`[DEMO] Creating draft for email ${emailId}`);
-        log.info(`[DEMO] Draft body: ${body.substring(0, 100)}...`);
-        if (cc?.length) {
-          log.info(`[DEMO] CC: ${cc.join(", ")}`);
-        }
-        if (bcc?.length) {
-          log.info(`[DEMO] BCC: ${bcc.join(", ")}`);
-        }
-        return { success: true, data: { draftId: `demo-draft-${Date.now()}` } };
-      }
-
       try {
         const resolvedAccountId = resolveTargetAccountId(accountId);
         const client = await getClient(resolvedAccountId);

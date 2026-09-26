@@ -657,20 +657,6 @@ export function registerSettingsIpc(): void {
       _,
       { from, email: emailAddr }: { from: string; email: string },
     ): Promise<IpcResponse<SenderProfile | null>> => {
-      const isTestMode = process.env.EXO_TEST_MODE === "true";
-      const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-
-      if (isTestMode || isDemoMode) {
-        // Return mock data in demo mode
-        const mockProfile: SenderProfile = {
-          email: emailAddr,
-          name: from.split("<")[0].trim() || "Demo Sender",
-          summary: "Demo sender profile - web search disabled in demo mode.",
-          lookupAt: Date.now(),
-        };
-        return { success: true, data: mockProfile };
-      }
-
       try {
         // Check extension enrichment cache first (new system)
         const enrichment = getEnrichmentBySender(emailAddr.toLowerCase(), "web-search");

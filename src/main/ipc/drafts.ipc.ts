@@ -19,14 +19,9 @@ import { prefetchService } from "../services/prefetch-service";
 import { agentCoordinator } from "../agents/agent-coordinator";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import type { IpcResponse } from "../../shared/types";
-import { DEMO_INBOX_EMAILS } from "../demo/fake-inbox";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("drafts-ipc");
-
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
 
 export function registerDraftsIpc(): void {
   // Save an edited draft
@@ -50,11 +45,6 @@ export function registerDraftsIpc(): void {
         bcc?: string[];
       },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        log.info(`[DEMO] Saving draft for email ${emailId}`);
-        return { success: true, data: undefined };
-      }
-
       try {
         if (body) {
           saveDraftAndSync(emailId, body, "edited", cc, bcc, composeMode, to);
@@ -89,18 +79,6 @@ export function registerDraftsIpc(): void {
         critique,
       }: { emailId: string; currentDraft: string; critique: string },
     ): Promise<IpcResponse<string>> => {
-      // In demo mode, return a simple refined version
-      if (useFakeData) {
-        const email = DEMO_INBOX_EMAILS.find((e) => e.id === emailId);
-        if (!email) {
-          return { success: false, error: "Email not found in demo data" };
-        }
-
-        // Simulate refinement — return draft unchanged in demo mode
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        return { success: true, data: currentDraft };
-      }
-
       try {
         const email = getEmail(emailId);
         if (!email) {
@@ -181,9 +159,6 @@ FORMATTING: Write plain text paragraphs separated by blank lines. Do NOT use HTM
       _,
       { emailId }: { emailId: string },
     ): Promise<IpcResponse<{ taskId: string; providerIds: string[] }>> => {
-      if (useFakeData) {
-        return { success: false, error: "Agent drafting is not available in demo/test mode" };
-      }
       try {
         // Get existing draft's agent task ID so we can clean up old trace
         const email = getEmail(emailId);
@@ -270,9 +245,6 @@ FORMATTING: Write plain text paragraphs separated by blank lines. Do NOT use HTM
   ipcMain.handle(
     "drafts:rerun-all-agents",
     async (): Promise<IpcResponse<{ clearedCount: number }>> => {
-      if (useFakeData) {
-        return { success: false, error: "Agent drafting is not available in demo/test mode" };
-      }
       try {
         // Cancel all in-flight agents before clearing state to prevent them from
         // saving drafts that would overwrite newly-queued agents' results

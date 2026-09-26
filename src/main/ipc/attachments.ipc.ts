@@ -5,17 +5,6 @@ import { getEmailSyncService } from "./sync.ipc";
 import { getEmail } from "../db";
 import type { IpcResponse, AttachmentMeta } from "../../shared/types";
 
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
-
-// Placeholder base64 data for demo mode previews
-const DEMO_PREVIEW_PNG =
-  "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";
-
-const DEMO_PREVIEW_PDF =
-  "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4gZW5kb2JqCjIgMCBvYmogPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4gZW5kb2JqCjMgMCBvYmogPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4gZW5kb2JqCjQgMCBvYmogPDwgL0xlbmd0aCAyMjAgPj4gc3RyZWFtCkJUIC9GMSAyNCBUZiA3MiA3MDAgVGQgKFEzIFF1YXJ0ZXJseSBSZXBvcnQgMjAyNSkgVGogMCAtNDAgVGQgL0YxIDE0IFRmIChUZWNoQ29ycCBJbmMuIC0gQ29uZmlkZW50aWFsKSBUaiAwIC0zMCBUZCAoUmV2ZW51ZTogJDEuMk0gfCBVc2VyczogNDUsMDAwIHwgUmV0ZW50aW9uOiA3MiUpIFRqIDAgLTMwIFRkIChUaGlzIGlzIGEgZGVtbyBwcmV2aWV3IHBsYWNlaG9sZGVyLikgVGogRVQKZW5kc3RyZWFtIGVuZG9iago1IDAgb2JqIDw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PiBlbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDA1MTIgMDAwMDAgbiAKdHJhaWxlciA8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1ODIKJSVFT0Y=";
-
 /**
  * Convert Gmail's base64url data to a standard base64 string
  */
@@ -75,30 +64,14 @@ export function registerAttachmentsIpc(): void {
         const safeFilename = basename(filename);
         const filePath = await uniquePath(join(downloadsDir, safeFilename));
 
-        let buffer: Buffer;
-
-        if (useFakeData) {
-          const email = getEmail(emailId);
-          const att = email?.attachments?.find(
-            (a: AttachmentMeta) => a.attachmentId === attachmentId,
-          );
-          if (att?.mimeType.startsWith("image/")) {
-            buffer = Buffer.from(DEMO_PREVIEW_PNG, "base64");
-          } else if (att?.mimeType === "application/pdf") {
-            buffer = Buffer.from(DEMO_PREVIEW_PDF, "base64");
-          } else {
-            buffer = Buffer.from("Demo attachment placeholder content", "utf-8");
-          }
-        } else {
-          const syncService = getEmailSyncService();
-          const client = syncService.getClientForAccount(accountId);
-          if (!client) {
-            return { success: false, error: `No client for account ${accountId}` };
-          }
-
-          const data = await client.getAttachment(emailId, attachmentId);
-          buffer = Buffer.from(base64urlToBase64(data), "base64");
+        const syncService = getEmailSyncService();
+        const client = syncService.getClientForAccount(accountId);
+        if (!client) {
+          return { success: false, error: `No client for account ${accountId}` };
         }
+
+        const data = await client.getAttachment(emailId, attachmentId);
+        const buffer = Buffer.from(base64urlToBase64(data), "base64");
 
         await writeFile(filePath, buffer);
         shell.showItemInFolder(filePath);
@@ -128,23 +101,6 @@ export function registerAttachmentsIpc(): void {
         accountId: string;
       },
     ): Promise<IpcResponse<{ data: string }>> => {
-      if (useFakeData) {
-        // Return placeholder preview data for demo previewable types
-        const email = getEmail(emailId);
-        const att = email?.attachments?.find(
-          (a: AttachmentMeta) => a.attachmentId === attachmentId,
-        );
-        if (att) {
-          if (att.mimeType.startsWith("image/")) {
-            return { success: true, data: { data: DEMO_PREVIEW_PNG } };
-          }
-          if (att.mimeType === "application/pdf") {
-            return { success: true, data: { data: DEMO_PREVIEW_PDF } };
-          }
-        }
-        return { success: false, error: "Preview not available for this file type" };
-      }
-
       try {
         const syncService = getEmailSyncService();
         const client = syncService.getClientForAccount(accountId);
@@ -216,10 +172,6 @@ export function registerAttachmentsIpc(): void {
       _,
       { emailId, accountId }: { emailId: string; accountId: string },
     ): Promise<IpcResponse<Array<{ filename: string; mimeType: string; content: string }>>> => {
-      if (useFakeData) {
-        return { success: true, data: [] };
-      }
-
       try {
         const email = getEmail(emailId);
         if (!email?.attachments?.length) {

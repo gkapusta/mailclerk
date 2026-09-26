@@ -27,9 +27,6 @@ import { createLogger } from "../services/logger";
 const log = createLogger("memory-ipc");
 
 export function registerMemoryIpc(): void {
-  // Memory operations use the real SQLite DB even in demo/test mode —
-  // unlike Gmail data, memories are local-only and safe to persist.
-
   // List all memories for an account
   ipcMain.handle(
     "memory:list",
@@ -179,13 +176,6 @@ export function registerMemoryIpc(): void {
         senderDomain: string;
       },
     ): Promise<IpcResponse<{ scope: MemoryScope; scopeValue: string | null; content: string }>> => {
-      // In demo/test mode, skip API call and default to person scope
-      if (process.env.EXO_TEST_MODE === "true" || process.env.EXO_DEMO_MODE === "true") {
-        return {
-          success: true,
-          data: { scope: "person", scopeValue: senderEmail, content },
-        };
-      }
       try {
         // Cheap JSON classification: smallest tier on the analysis backend.
         const { provider, model } = getFeatureModelConfig("analysis", "haiku");

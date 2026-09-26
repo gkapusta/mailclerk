@@ -24,14 +24,8 @@ import {
   getEmailBodies,
   updateEmailLabelIds,
   deleteEmail,
-  saveArchiveReady,
-  saveAnalysis,
-  snoozeEmail,
-  clearSnoozedEmails,
-  saveCorrespondentProfile,
   updateAccountDisplayName,
   deleteAgentTrace,
-  saveDraft,
   addBlockedSender,
   removeBlockedSender,
   getBlockedSenders,
@@ -46,10 +40,6 @@ import type { IpcResponse, DashboardEmail } from "../../shared/types";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("sync-ipc");
-
-const isTestMode = process.env.EXO_TEST_MODE === "true";
-const isDemoMode = process.env.EXO_DEMO_MODE === "true";
-const useFakeData = isTestMode || isDemoMode;
 
 // Store active clients for each account
 const activeClients: Map<string, GmailClient> = new Map();
@@ -74,7 +64,7 @@ export const getEmailSyncService = () => ({
  * Checks DB accounts against activeClients to find disconnected ones.
  */
 async function retryFailedConnections(): Promise<void> {
-  if (retryingConnections || useFakeData) return;
+  if (retryingConnections) return;
   retryingConnections = true;
 
   try {
@@ -321,13 +311,6 @@ export function registerSyncIpc(): void {
 
   // Get all accounts
   ipcMain.handle("accounts:list", async (): Promise<IpcResponse<AccountRecord[]>> => {
-    if (useFakeData) {
-      return {
-        success: true,
-        data: [{ id: "default", email: "me@example.com", isPrimary: true, addedAt: Date.now() }],
-      };
-    }
-
     try {
       const accounts = getAccounts();
       return { success: true, data: accounts };
@@ -343,13 +326,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "accounts:add",
     async (_, { accountId }: { accountId?: string }): Promise<IpcResponse<AccountInfo>> => {
-      if (useFakeData) {
-        return {
-          success: true,
-          data: { accountId: "demo", email: "me@example.com", isConnected: true },
-        };
-      }
-
       // Generate account ID before try block so it's accessible in catch for cleanup
       const id = accountId || `account-${Date.now()}`;
 
@@ -418,10 +394,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "accounts:remove",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         // Stop syncing and unregister
         emailSyncService.unregisterAccount(accountId);
@@ -455,10 +427,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "accounts:set-primary",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         setPrimaryAccount(accountId);
         return { success: true, data: undefined };
@@ -475,10 +443,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:start",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         emailSyncService.startSync(accountId);
         return { success: true, data: undefined };
@@ -495,10 +459,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:stop",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         emailSyncService.stopSync(accountId);
         return { success: true, data: undefined };
@@ -515,10 +475,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:now",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         await emailSyncService.syncNow(accountId);
         return { success: true, data: undefined };
@@ -535,10 +491,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:status",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<SyncStatus>> => {
-      if (useFakeData) {
-        return { success: true, data: "idle" };
-      }
-
       try {
         const status = emailSyncService.getSyncStatus(accountId);
         return { success: true, data: status };
@@ -555,10 +507,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:set-interval",
     async (_, { intervalMs }: { intervalMs: number }): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         emailSyncService.setSyncInterval(intervalMs);
         return { success: true, data: undefined };
@@ -577,38 +525,6 @@ export function registerSyncIpc(): void {
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<DashboardEmail[]>> => {
       const t0 = performance.now();
       log.info(`[PERF] sync:get-emails START for ${accountId}`);
-
-      if (useFakeData) {
-        const { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } = await import("../demo/fake-inbox");
-        // Use DB query (includes draft/analysis from DB joins), then overlay
-        // fake email body/html content (not stored in demo DB) and expected analysis
-        const currentInbox = getInboxEmails("default");
-        const dbMap = new Map(currentInbox.map((e) => [e.id, e]));
-        const fakeEmails: DashboardEmail[] = DEMO_INBOX_EMAILS.filter((email) =>
-          dbMap.has(email.id),
-        ).map((email) => {
-          const dbEmail = dbMap.get(email.id)!;
-          const expectedAnalysis = DEMO_EXPECTED_ANALYSIS[email.id];
-          return {
-            ...email,
-            accountId: "default",
-            analysis:
-              dbEmail.analysis ??
-              (expectedAnalysis
-                ? {
-                    needsReply: expectedAnalysis.needsReply,
-                    reason: expectedAnalysis.reason,
-                    analyzedAt: Date.now(),
-                  }
-                : undefined),
-            // Preserve draft data from DB (includes agentTaskId)
-            draft: dbEmail.draft,
-          };
-        });
-        log.info(`[PERF] sync:get-emails END (demo) ${(performance.now() - t0).toFixed(1)}ms`);
-        prefetchService.addCachedInboxEmails(fakeEmails);
-        return { success: true, data: fakeEmails };
-      }
 
       try {
         // Only return inbox emails to keep memory usage low
@@ -635,18 +551,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle(
     "sync:get-sent-emails",
     async (_, { accountId }: { accountId: string }): Promise<IpcResponse<DashboardEmail[]>> => {
-      if (useFakeData) {
-        const { DEMO_INBOX_EMAILS } = await import("../demo/fake-inbox");
-        // In demo mode, return emails that have the SENT label
-        const sentEmails: DashboardEmail[] = DEMO_INBOX_EMAILS.filter((email) =>
-          email.labelIds?.includes("SENT"),
-        ).map((email) => ({
-          ...email,
-          accountId: "default",
-        }));
-        return { success: true, data: sentEmails };
-      }
-
       try {
         const emails = getSentEmails(accountId);
         return { success: true, data: emails };
@@ -683,107 +587,6 @@ export function registerSyncIpc(): void {
   ipcMain.handle("sync:init", async (): Promise<IpcResponse<AccountInfo[]>> => {
     const t0 = performance.now();
     log.info(`[PERF] sync:init START`);
-
-    if (useFakeData) {
-      // In demo mode, ensure the demo account exists and populate with fake emails
-      saveAccount("default", "me@example.com", undefined, true);
-      const { DEMO_INBOX_EMAILS, DEMO_STYLE_SEED_EMAILS } = await import("../demo/fake-inbox");
-      for (const email of DEMO_INBOX_EMAILS) {
-        saveEmail(email, "default");
-      }
-      // Style seed emails are only in the DB (for style profiling), not shown in inbox
-      for (const email of DEMO_STYLE_SEED_EMAILS) {
-        saveEmail(email, "default");
-      }
-      log.info(
-        `[Demo] Saved ${DEMO_INBOX_EMAILS.length + DEMO_STYLE_SEED_EMAILS.length} demo emails to database`,
-      );
-
-      // Save demo analysis data for each email so archive-ready checks pass
-      const { DEMO_EXPECTED_ANALYSIS } = await import("../demo/fake-inbox");
-      for (const [emailId, analysis] of Object.entries(DEMO_EXPECTED_ANALYSIS)) {
-        saveAnalysis(emailId, analysis.needsReply, analysis.reason);
-      }
-
-      // Seed demo AI drafts so draft-edit learning can be tested
-      const { DEMO_DRAFT_RESPONSES } = await import("../demo/fake-inbox");
-      for (const [emailId, draftBody] of Object.entries(DEMO_DRAFT_RESPONSES)) {
-        saveDraft(emailId, draftBody, "pending");
-      }
-      log.info(`[Demo] Saved ${Object.keys(DEMO_DRAFT_RESPONSES).length} demo drafts to database`);
-
-      // Save demo archive-ready data so the Archive Ready view has content
-      const demoArchiveReady = [
-        {
-          threadId: "thread-project-alpha",
-          reason:
-            "User confirmed availability and agreed on 7-week timeline - conversation is complete",
-        },
-        { threadId: "thread-github-ci", reason: "Automated CI notification - no response needed" },
-        { threadId: "thread-newsletter", reason: "Newsletter subscription - informational only" },
-        { threadId: "thread-amazon-ship", reason: "Shipping confirmation - no response needed" },
-        { threadId: "thread-calendar", reason: "Calendar notification - no response needed" },
-        { threadId: "thread-html-test", reason: "Product update newsletter - informational only" },
-      ];
-      for (const { threadId, reason } of demoArchiveReady) {
-        saveArchiveReady(threadId, "default", true, reason);
-      }
-      log.info(`[Demo] Saved ${demoArchiveReady.length} demo archive-ready records`);
-
-      // Clear stale snooze data (e.g. from previous e2e test runs sharing this DB)
-      clearSnoozedEmails("default");
-
-      // Seed demo snoozed emails so the Snoozed tab has content
-      const demoSnoozed = [
-        {
-          id: "snooze-demo-1",
-          emailId: "demo-010",
-          threadId: "thread-lunch",
-          snoozeUntil: Date.now() + 4 * 60 * 60 * 1000,
-        },
-        {
-          id: "snooze-demo-2",
-          emailId: "demo-meeting",
-          threadId: "thread-meeting-request",
-          snoozeUntil: Date.now() + 24 * 60 * 60 * 1000,
-        },
-      ];
-      for (const s of demoSnoozed) {
-        snoozeEmail(s.id, s.emailId, s.threadId, "default", s.snoozeUntil);
-      }
-      log.info(`[Demo] Saved ${demoSnoozed.length} demo snoozed records`);
-
-      // Seed correspondent profiles for style testing contacts
-      saveCorrespondentProfile({
-        email: "casey.morgan@example.com",
-        accountId: "default",
-        displayName: "Casey Morgan",
-        emailCount: 10,
-        avgWordCount: 7,
-        dominantGreeting: "hey",
-        dominantSignoff: "none",
-        formalityScore: 0.12,
-        lastComputedAt: Date.now(),
-      });
-      saveCorrespondentProfile({
-        email: "g.ralston@whitfield-partners.com",
-        accountId: "default",
-        displayName: "Dr. Geoff Ralston",
-        emailCount: 10,
-        avgWordCount: 120,
-        dominantGreeting: "dear",
-        dominantSignoff: "regards",
-        formalityScore: 0.88,
-        lastComputedAt: Date.now(),
-      });
-      log.info("[Demo] Saved 2 demo correspondent profiles for style testing");
-
-      log.info(`[PERF] sync:init END (demo) ${(performance.now() - t0).toFixed(1)}ms`);
-      return {
-        success: true,
-        data: [{ accountId: "default", email: "me@example.com", isConnected: true }],
-      };
-    }
 
     try {
       const t1 = performance.now();
@@ -956,10 +759,6 @@ export function registerSyncIpc(): void {
         );
       }
 
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       // If offline, queue for later — DB already updated
       if (!networkMonitor.isOnline) {
         pendingActionsQueue.enqueue("archive", emailId, accountId);
@@ -1049,10 +848,6 @@ export function registerSyncIpc(): void {
             (email.labelIds || []).filter((l: string) => l !== "INBOX"),
           );
         }
-      }
-
-      if (useFakeData) {
-        return { success: true, data: undefined };
       }
 
       if (!networkMonitor.isOnline) {
@@ -1146,10 +941,6 @@ export function registerSyncIpc(): void {
         deleteEmail(emailId, accountId);
       }
 
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       if (!networkMonitor.isOnline) {
         for (const emailId of emailIds) {
           if (emailDataMap.has(emailId)) trashedEmailData.set(emailId, emailDataMap.get(emailId)!);
@@ -1225,10 +1016,6 @@ export function registerSyncIpc(): void {
           email.id,
           (email.labelIds || []).filter((l: string) => l !== "INBOX"),
         );
-      }
-
-      if (useFakeData) {
-        return { success: true, data: undefined };
       }
 
       // If offline, queue each email for later — DB already updated
@@ -1321,10 +1108,6 @@ export function registerSyncIpc(): void {
       // Optimistically remove from DB so the next sync doesn't re-add the email
       deleteEmail(emailId, accountId);
 
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       // If offline, queue for later — DB already updated
       if (!networkMonitor.isOnline) {
         if (emailData) trashedEmailData.set(emailId, emailData);
@@ -1390,10 +1173,6 @@ export function registerSyncIpc(): void {
       _,
       { accountId, emailId, starred }: { accountId: string; emailId: string; starred: boolean },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         const client = activeClients.get(accountId);
         if (!client) {
@@ -1418,10 +1197,6 @@ export function registerSyncIpc(): void {
       _,
       { accountId, emailId, read }: { accountId: string; emailId: string; read: boolean },
     ): Promise<IpcResponse<void>> => {
-      if (useFakeData) {
-        return { success: true, data: undefined };
-      }
-
       try {
         const client = activeClients.get(accountId);
         if (!client) {
@@ -1468,10 +1243,6 @@ export function registerSyncIpc(): void {
       _,
       { accountId, threadId }: { accountId: string; threadId: string },
     ): Promise<IpcResponse<DashboardEmail[]>> => {
-      if (useFakeData) {
-        return { success: true, data: [] };
-      }
-
       // First: try local DB (fast, 1-50ms)
       const dbEmails = getEmailsByThread(threadId, accountId);
 
@@ -1564,37 +1335,6 @@ export function registerSyncIpc(): void {
         maxResults = 50,
       }: { accountId: string; query: string; maxResults?: number },
     ): Promise<IpcResponse<DashboardEmail[]>> => {
-      if (useFakeData) {
-        const { DEMO_INBOX_EMAILS, DEMO_EXPECTED_ANALYSIS } = await import("../demo/fake-inbox");
-        const q = query.toLowerCase();
-        const filtered = DEMO_INBOX_EMAILS.filter((email) => {
-          const bodyPlain = email.body.replace(/<[^>]*>/g, " ").toLowerCase();
-          return (
-            email.subject.toLowerCase().includes(q) ||
-            bodyPlain.includes(q) ||
-            email.from.toLowerCase().includes(q) ||
-            email.to.toLowerCase().includes(q) ||
-            (email.snippet?.toLowerCase().includes(q) ?? false)
-          );
-        })
-          .slice(0, maxResults)
-          .map((email): DashboardEmail => {
-            const analysis = DEMO_EXPECTED_ANALYSIS[email.id];
-            return {
-              ...email,
-              accountId: "default",
-              analysis: analysis
-                ? {
-                    needsReply: analysis.needsReply,
-                    reason: analysis.reason,
-                    analyzedAt: Date.now(),
-                  }
-                : undefined,
-            };
-          });
-        return { success: true, data: filtered };
-      }
-
       try {
         // Use local FTS5 search (instant)
         const searchResults = searchEmails(query, { accountId, limit: maxResults });
@@ -1625,10 +1365,6 @@ export function registerSyncIpc(): void {
         pageToken,
       }: { accountId: string; query: string; maxResults?: number; pageToken?: string },
     ): Promise<IpcResponse<{ emails: DashboardEmail[]; nextPageToken?: string }>> => {
-      if (useFakeData) {
-        return { success: true, data: { emails: [] } };
-      }
-
       const client = activeClients.get(accountId);
       if (!client) {
         return { success: false, error: "Account not connected" };
@@ -1721,14 +1457,6 @@ export function registerSyncIpc(): void {
             gmailFilterId: existing.gmailFilterId,
             movedEmailIds: [],
           },
-        };
-      }
-
-      if (useFakeData) {
-        addBlockedSender(normalized, accountId, null);
-        return {
-          success: true,
-          data: { senderEmail: normalized, gmailFilterId: null, movedEmailIds: [] },
         };
       }
 
@@ -1835,11 +1563,6 @@ export function registerSyncIpc(): void {
       const row = getBlockedSender(normalized, accountId);
       if (!row) {
         // Already unblocked — succeed silently.
-        return { success: true, data: { senderEmail: normalized } };
-      }
-
-      if (useFakeData) {
-        removeBlockedSender(normalized, accountId);
         return { success: true, data: { senderEmail: normalized } };
       }
 

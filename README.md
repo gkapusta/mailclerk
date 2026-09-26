@@ -185,19 +185,11 @@ export ANTHROPIC_API_KEY=your_key_here
 npm run dev
 ```
 
-### Demo Mode (no API keys needed)
-
-```bash
-npm run dev:demo
-```
-
 ## Commands
 
 ```bash
 npm run dev          # Start dev server
-npm run dev:demo     # Demo mode with fake data
 npm run build        # Production build
-npm test             # Run all tests
 npx tsc --noEmit     # Type check
 ```
 

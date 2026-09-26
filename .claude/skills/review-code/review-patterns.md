@@ -135,31 +135,6 @@ refineDraft: (args: RefineArgs) => ipcRenderer.invoke('drafts:refine', args),
 
 ---
 
-### Pattern: Missing Demo Mode Branch
-- **Category**: Electron / Testing
-- **What to look for**: New IPC handler without `if (useFakeData)` early return
-- **Why it's a bug**: Tests and demo mode crash or make real API calls. Confirmed across PRs #22, #124.
-- **The correct pattern**:
-```ts
-// BAD: no demo mode handling
-ipcMain.handle('analysis:run', async (_, emailId) => {
-  const result = await analyzer.analyze(emailId);
-  return { success: true, data: result };
-});
-
-// GOOD: demo mode early return
-ipcMain.handle('analysis:run', async (_, emailId) => {
-  if (useFakeData) {
-    return { success: true, data: mockAnalysis };
-  }
-  const result = await analyzer.analyze(emailId);
-  return { success: true, data: result };
-});
-```
-- **Confidence heuristic**: HIGH (90) for any new handler that calls external APIs or DB.
-
----
-
 ### Pattern: IPC Event Without Renderer Listener
 - **Category**: Electron / IPC Events
 - **What to look for**: `mainWindow.webContents.send('event-name', data)` without matching `window.api.on('event-name', callback)` listener in `App.tsx`
