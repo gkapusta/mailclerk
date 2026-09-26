@@ -553,9 +553,6 @@ const api = {
     update: (id: string, updates: unknown): Promise<unknown> =>
       ipcRenderer.invoke("splits:update", { id, updates }),
     delete: (id: string): Promise<unknown> => ipcRenderer.invoke("splits:delete", { id }),
-    discoverSuperhuman: (): Promise<unknown> => ipcRenderer.invoke("splits:discover-superhuman"),
-    importFromSuperhuman: (superhumanEmail: string, targetAccountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("splits:import-superhuman", { superhumanEmail, targetAccountId }),
   },
 
   // Snippets
@@ -566,9 +563,6 @@ const api = {
     update: (id: string, updates: unknown): Promise<unknown> =>
       ipcRenderer.invoke("snippets:update", { id, updates }),
     delete: (id: string): Promise<unknown> => ipcRenderer.invoke("snippets:delete", { id }),
-    discoverSuperhuman: (): Promise<unknown> => ipcRenderer.invoke("snippets:discover-superhuman"),
-    importFromSuperhuman: (superhumanEmail: string, targetAccountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("snippets:import-superhuman", { superhumanEmail, targetAccountId }),
   },
 
   // Theme
