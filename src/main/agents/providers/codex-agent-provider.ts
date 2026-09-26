@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Codex, type ThreadItem } from "@openai/codex-sdk";
+import type { ThreadItem } from "@openai/codex-sdk";
 import type {
   AgentEvent,
   AgentFrameworkConfig,
@@ -69,6 +69,9 @@ export class CodexAgentProvider implements AgentProvider {
     const mcpUrl = await this.bridge.start();
 
     const codexPath = resolveCodexExecutable();
+    // The agent worker is bundled as CommonJS and the Codex SDK is ESM-only:
+    // a static import compiles to require() and crashes the whole worker.
+    const { Codex } = await import("@openai/codex-sdk");
     const codex = new Codex({
       env: buildCodexEnv(),
       ...(codexPath ? { codexPathOverride: codexPath } : {}),
