@@ -36,13 +36,6 @@ import {
   cancelPendingFlush,
 } from "./hooks/useSyncBuffer";
 import { confirmOptimisticReads } from "./optimistic-reads";
-import {
-  initPostHog,
-  identifyUser,
-  trackEvent,
-  addBreadcrumb,
-  captureException,
-} from "./services/posthog";
 import { LocalDraftSchema, DEFAULT_AGENT_RUNTIME } from "../shared/types";
 import type {
   DashboardEmail,
@@ -768,7 +761,7 @@ export default function App() {
         },
       );
 
-    // Fetch persisted inbox density, undo send delay, and PostHog config
+    // Fetch persisted inbox density, undo send delay and keyboard bindings
     window.api.settings.get().then(
       (result: {
         success: boolean;
@@ -777,7 +770,6 @@ export default function App() {
           undoSendDelay?: number;
           sendAndArchive?: boolean;
           keyboardBindings?: "superhuman" | "gmail";
-          posthog?: { enabled: boolean; sessionReplay?: boolean };
           lastSelectedAccountId?: string | null;
         };
       }) => {
@@ -793,22 +785,6 @@ export default function App() {
           }
           if (result.data.sendAndArchive !== undefined) {
             setSendAndArchive(result.data.sendAndArchive);
-          }
-          // Initialize PostHog analytics — API key is baked in at build time,
-          // user can only toggle enabled/sessionReplay in settings.
-          // getConfig() guarantees posthog is set (legacy installs → off,
-          // fresh installs → on), so the `?? false` is just a defensive fallback.
-          const phConfig = result.data.posthog;
-          const apiKey = import.meta.env.VITE_POSTHOG_API_KEY;
-          const host = import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com";
-          const enabled = phConfig?.enabled ?? false;
-          if (apiKey) {
-            initPostHog({
-              enabled,
-              apiKey,
-              host,
-              sessionReplay: phConfig?.sessionReplay ?? false,
-            });
           }
         }
       },
@@ -964,16 +940,6 @@ export default function App() {
           // account's data, so useThreadedEmails will resolve the full
           // union on first paint.
           setCurrentAccountId(initialAccountId);
-
-          if (primaryAccount) {
-            // Identify user in PostHog using primary email
-            identifyUser(primaryAccount.email, {
-              account_count: fullAccounts.length,
-            });
-            trackEvent("app_launched", {
-              account_count: fullAccounts.length,
-            });
-          }
         }
 
         // Load local drafts (new emails composed by agent or user)
@@ -988,9 +954,6 @@ export default function App() {
       }
     } catch (err) {
       console.error("Failed to initialize sync:", err);
-      captureException(err instanceof Error ? err : new Error(String(err)), {
-        context: "initializeSync",
-      });
     }
   }, [setAccounts, setCurrentAccountId, addEmails, setSentEmails]);
 
@@ -998,7 +961,6 @@ export default function App() {
   useEffect(() => {
     // Listen for new emails — buffered to avoid interrupting j/k navigation
     window.api.sync.onNewEmails((data: { accountId: string; emails: DashboardEmail[] }) => {
-      addBreadcrumb("info", "New emails synced", { count: data.emails.length });
       bufferAddEmails(data.emails);
       // Also add sent emails to the sent view (no buffering needed — not in inbox navigation path)
       const sentInBatch = data.emails.filter((e) => e.labelIds?.includes("SENT"));
@@ -1072,9 +1034,6 @@ export default function App() {
     // Listen for emails being analyzed — buffered
     window.api.prefetch.onEmailAnalyzed((email: DashboardEmail) => {
       bufferUpdateEmails([{ emailId: email.id, changes: { analysis: email.analysis } }]);
-      trackEvent("email_analyzed", {
-        needs_reply: email.analysis?.needsReply ?? false,
-      });
     });
 
     // Listen for prompt changes — clear stale analysis/draft data from UI.
@@ -1222,7 +1181,6 @@ export default function App() {
               currentThreadId: email.threadId,
               userEmail: "",
             });
-            trackEvent("agent_run_started", { source: "auto_draft", provider_count: 1 });
             // Restore tab if this auto-draft is for a different email than what the user is viewing
             if (store.selectedEmailId !== emailId && prevTab !== "agent") {
               useAppStore.getState().setSidebarTab(prevTab);
@@ -1243,14 +1201,8 @@ export default function App() {
         const updated = useAppStore.getState();
         const emailId = updated.agentTaskIdMap[taskId];
         const task = emailId ? updated.agentTasks[emailId] : undefined;
-        const isAutoDraft = taskId.startsWith("auto-draft-");
         if (task?.status === "completed") {
           updated.completeAgentTask(taskId, event.summary);
-          trackEvent("agent_run_completed", { source: isAutoDraft ? "auto_draft" : "manual" });
-        } else if (task?.status === "failed") {
-          trackEvent("agent_run_failed", { source: isAutoDraft ? "auto_draft" : "manual" });
-        } else if (task?.status === "cancelled") {
-          trackEvent("agent_run_cancelled", { source: isAutoDraft ? "auto_draft" : "manual" });
         }
       }
     });
@@ -1313,7 +1265,6 @@ export default function App() {
     window.api.sync.onActionFailed(
       (data: { emailId: string; accountId: string; action: string; error: string }) => {
         console.error(`[Sync] Action failed: ${data.action}`);
-        addBreadcrumb("error", `Sync action failed: ${data.action}`);
         restorePendingRemoval(data.emailId);
         setError(`Failed to ${data.action} email: ${data.error}`);
       },
@@ -1644,14 +1595,12 @@ export default function App() {
           // User cancelled — don't show as an error
         } else {
           console.error("[Auth] Re-auth failed");
-          addBreadcrumb("error", "Re-auth failed");
         }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg !== "Authorization cancelled") {
         console.error("[Auth] Re-auth error:", err);
-        captureException(err instanceof Error ? err : new Error(msg), { context: "re-auth" });
       }
     } finally {
       setReauthingAccountId(null);
@@ -1706,11 +1655,6 @@ export default function App() {
   const handleAccountSwitch = (accountId: string | null) => {
     setCurrentAccountId(accountId);
     setAccountMenuOpen(false);
-
-    trackEvent("account_switched", {
-      account_count: accounts.length,
-      unified: accountId === null,
-    });
 
     const targetAccountIds = accountId === null ? accounts.map((a) => a.id) : [accountId];
 

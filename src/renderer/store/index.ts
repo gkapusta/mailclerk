@@ -40,7 +40,6 @@ export type SettingsTab =
   | "memories"
   | "queue"
   | "agents"
-  | "analytics"
   | "extensions"
   | "snippets";
 

@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from "react";
 import type { IpcResponse, SnoozedEmail } from "../../shared/types";
-import { trackEvent } from "../services/posthog";
 
 declare global {
   interface Window {
@@ -471,7 +470,6 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
       snoozeUntil,
     )) as { success: boolean; data?: SnoozedEmail; error?: string };
     if (response.success && response.data) {
-      trackEvent("email_snoozed");
       onSnooze(response.data);
       onClose();
     } else {

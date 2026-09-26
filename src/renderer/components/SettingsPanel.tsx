@@ -16,7 +16,6 @@ import {
   type BlockedSender,
 } from "../../shared/types";
 import { useAppStore, type Account, type SettingsTab } from "../store";
-import { reconfigurePostHog, trackEvent } from "../services/posthog";
 import { SplitConfigEditor } from "./SplitConfigEditor";
 import { SnippetsEditor } from "./SnippetsEditor";
 import { MemoriesTab } from "./MemoriesTab";
@@ -105,11 +104,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const [chromeDebugPort, setChromeDebugPort] = useState(9222);
   const [chromeProfilePath, setChromeProfilePath] = useState("");
   const [isSavingBrowser, setIsSavingBrowser] = useState(false);
-
-  // PostHog analytics state — initialized once from config, not clobbered by react-query refetch
-  const [posthogEnabled, setPosthogEnabled] = useState(false);
-  const [isSavingAnalytics, setIsSavingAnalytics] = useState(false);
-  const [analyticsSaveResult, setAnalyticsSaveResult] = useState<string | null>(null);
 
   // Custom MCP servers state
   const [mcpServers, setMcpServers] = useState<Record<string, McpServerConfig>>({});
@@ -226,10 +220,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       setMcpServers(generalConfig.mcpServers ?? {});
       setCliTools((generalConfig.cliTools ?? []).map((t) => ({ ...t, _key: nextCliToolKey() })));
       setExtraPathDirs(generalConfig.extraPathDirs ?? []);
-      const ph = generalConfig.posthog;
-      if (ph) {
-        setPosthogEnabled(ph.enabled);
-      }
     }
     // generalConfigFresh must be a dep: structural sharing can keep the same
     // data reference across the mount refetch, so the freshness flip is the
@@ -543,7 +533,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
           isConnected: result.data.isConnected,
         };
         setAccounts([...accounts, newAccount]);
-        trackEvent("account_added", { account_count: accounts.length + 1 });
       } else if (!result.cancelled) {
         setAccountError(result.error || "Failed to add account");
       }
@@ -563,7 +552,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       const result = await window.api.accounts.remove(accountId);
       if (result.success) {
         removeAccountFromStore(accountId);
-        trackEvent("account_removed", { account_count: accounts.length - 1 });
       } else {
         setAccountError(result.error || "Failed to remove account");
       }
@@ -778,16 +766,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
             }`}
           >
             Extensions
-          </button>
-          <button
-            onClick={() => setActiveTab("analytics")}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "analytics"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Analytics
           </button>
         </div>
       </div>
@@ -1045,6 +1023,8 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
               </div>
 
               {generalConfig && generalConfigFresh && <AiSettingsSection config={generalConfig} />}
+
+              <UsageCostSection />
 
               {/* Sender Lookup Toggle */}
               <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
@@ -2764,127 +2744,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
         )}
 
         {activeTab === "extensions" && <ExtensionsTab />}
-
-        {activeTab === "analytics" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
-                Analytics
-              </h3>
-              <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-                Help improve Exo by sharing usage data and error reports. No email content is ever
-                sent.
-              </p>
-            </div>
-
-            {/* Enable/Disable Toggle */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
-                    Enable Analytics
-                  </h4>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                    Crash reports, app usage data, and session recordings for debugging
-                  </p>
-                </div>
-                <button
-                  onClick={() => setPosthogEnabled(!posthogEnabled)}
-                  className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${
-                    posthogEnabled ? "bg-blue-600 dark:bg-blue-500" : "bg-gray-200 dark:bg-gray-700"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                      posthogEnabled ? "translate-x-6" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* Save button */}
-            <div className="flex items-center gap-3">
-              <button
-                onClick={async () => {
-                  setIsSavingAnalytics(true);
-                  setAnalyticsSaveResult(null);
-                  try {
-                    // Session replay is bundled with analytics — both on or both off
-                    const posthogConfig = {
-                      enabled: posthogEnabled,
-                      sessionReplay: posthogEnabled,
-                    };
-                    console.log("[Settings] Saving analytics config:", posthogConfig);
-                    const result = await window.api.settings.set({ posthog: posthogConfig });
-                    if (result.success) {
-                      // Reconfigure PostHog in the renderer with new settings
-                      const apiKey = import.meta.env.VITE_POSTHOG_API_KEY;
-                      const host = import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com";
-                      reconfigurePostHog({
-                        ...posthogConfig,
-                        apiKey,
-                        host,
-                      });
-                      console.log("[Settings] Analytics config saved and reconfigured");
-                      setAnalyticsSaveResult("saved");
-                      setTimeout(() => setAnalyticsSaveResult(null), 3000);
-                    } else {
-                      console.error("[Settings] Failed to save analytics config:", result.error);
-                      setAnalyticsSaveResult("error");
-                    }
-                  } catch (err) {
-                    console.error("[Settings] Error saving analytics config:", err);
-                    setAnalyticsSaveResult("error");
-                  } finally {
-                    setIsSavingAnalytics(false);
-                  }
-                }}
-                disabled={isSavingAnalytics}
-                className={`px-4 py-2 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors ${
-                  analyticsSaveResult === "saved"
-                    ? "bg-green-600 dark:bg-green-500"
-                    : "bg-blue-600 dark:bg-blue-500 hover:bg-blue-700 dark:hover:bg-blue-600"
-                }`}
-              >
-                {isSavingAnalytics
-                  ? "Saving..."
-                  : analyticsSaveResult === "saved"
-                    ? "Saved!"
-                    : "Save Analytics Settings"}
-              </button>
-              {analyticsSaveResult === "error" && (
-                <span className="text-sm text-red-600 dark:text-red-400">Failed to save</span>
-              )}
-            </div>
-
-            {/* Info box about what's tracked */}
-            <div className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300">
-              <p className="font-medium mb-2">What we collect:</p>
-              <ul className="list-disc list-inside space-y-1">
-                <li>
-                  <strong>Minimal by default:</strong> Only app launch and user identification are
-                  sent during normal use
-                </li>
-                <li>
-                  <strong>Error reports:</strong> When a crash occurs, recent activity context is
-                  sent to help us debug
-                </li>
-                <li>
-                  <strong>Session replay:</strong> UI recording for visual debugging — all visible
-                  text content is masked
-                </li>
-                <li>
-                  <strong>No autocapture:</strong> Individual clicks and form interactions are NOT
-                  tracked
-                </li>
-              </ul>
-            </div>
-
-            {/* AI Usage & Costs */}
-            <UsageCostSection />
-          </div>
-        )}
       </div>
     </div>
   );

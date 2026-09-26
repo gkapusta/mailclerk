@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "../store";
 import type { AgentContext } from "../../shared/agent-types";
-import { trackEvent } from "../services/posthog";
 
 import {
   agentRuntimeForProvider,
@@ -330,10 +329,6 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
       // before any backend events arrive (avoids race condition).
       const taskId = crypto.randomUUID();
       startAgentTask(taskId, taskKey, effectiveProviderIds, effectivePrompt, context);
-      trackEvent("agent_run_started", {
-        source: "manual",
-        provider_count: effectiveProviderIds.length,
-      });
 
       // Close palette immediately for responsiveness
       onClose();

@@ -36,7 +36,6 @@ import type { ComposeFormState } from "../hooks/useComposeForm";
 import { ComposeToolbar } from "./ComposeToolbar";
 import { FromSelector } from "./FromSelector";
 import { CrossAccountFromSelector } from "./CrossAccountFromSelector";
-import { trackEvent, captureException } from "../services/posthog";
 import { draftBodyToHtml } from "../../shared/draft-utils";
 import { AnalysisPrioritySection } from "./AnalysisPrioritySection";
 
@@ -1043,8 +1042,8 @@ function ThreadMessage({
         </div>
       )}
 
-      {/* Email body - no inner scroll. Masked in session replays via global maskTextSelector:"*" in posthog.ts. */}
-      <div className="px-2 pb-4" data-ph-no-capture>
+      {/* Email body - no inner scroll. */}
+      <div className="px-2 pb-4">
         {lightBody === null ? (
           <div className="animate-pulse text-gray-400 dark:text-gray-500 text-sm py-4 px-2">
             Loading…
@@ -2125,14 +2124,10 @@ function NewEmailCompose({
   const handleSend = useCallback(async () => {
     if (!form.canSend || form.isSending) return;
 
-    const hasAttachments = form.composeAttachments.length > 0;
     const result = await form.send();
     if (result === "undo-queued") {
-      // Track on undo-queued: user may still undo, but intent to send is confirmed
-      trackEvent("email_sent", { type: "new", has_attachments: hasAttachments });
       onSend(accountId);
     } else if (result && result.success) {
-      trackEvent("email_sent", { type: "new", has_attachments: hasAttachments });
       onSend(accountId);
     }
   }, [form, onSend, accountId]);
@@ -2405,23 +2400,11 @@ class EmailDetailErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error("[EmailDetail] Render crash caught by error boundary:", error.message);
-    // Never let exception-reporting throw out of the error handler itself —
-    // React doesn't gracefully handle escapes from componentDidCatch.
-    try {
-      const { selectedEmailId, selectedThreadId, currentAccountId, currentSplitId } =
-        useAppStore.getState();
-      captureException(error, {
-        component: "EmailDetailErrorBoundary",
-        componentStack: errorInfo.componentStack,
-        selectedEmailId,
-        selectedThreadId,
-        currentAccountId,
-        currentSplitId,
-      });
-    } catch (reportErr) {
-      console.error("[EmailDetail] Failed to report error to PostHog:", reportErr);
-    }
+    console.error(
+      "[EmailDetail] Render crash caught by error boundary:",
+      error.message,
+      errorInfo.componentStack,
+    );
     // Clear selection state so the user can recover by clicking another email
     useAppStore.setState({
       isInlineReplyOpen: false,
@@ -3138,10 +3121,6 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   }, [isFullView, selectedEmail, composeIsOpen]);
 
   const handleInlineReplySent = (sentInfo: SentMessageInfo) => {
-    trackEvent("email_sent", {
-      type: inlineComposeMode ?? "unknown",
-      has_attachments: (sentInfo.attachments?.length ?? 0) > 0,
-    });
     // Add the sent email to the store optimistically.
     // Always use the current thread's threadId so forwards appear in the
     // thread view alongside the original email, just like replies do.

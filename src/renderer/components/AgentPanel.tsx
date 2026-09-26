@@ -5,7 +5,6 @@ import { useAppStore } from "../store";
 import type { ScopedAgentEvent, AgentTaskState, AgentTaskInfo } from "../../shared/agent-types";
 import { DEFAULT_AGENT_RUNTIME } from "../../shared/types";
 import { AgentConfirmationDialog } from "./AgentConfirmationDialog";
-import { trackEvent } from "../services/posthog";
 
 function StatusChip({ status }: { status: AgentTaskState }) {
   const config: Record<AgentTaskState, { label: string; classes: string }> = {
@@ -766,7 +765,6 @@ export const AgentTabContent = memo(function AgentTabContent({ emailId }: { emai
             userEmail: "",
           },
         );
-        trackEvent("draft_regenerated", { source: "agent_panel" });
       } else {
         console.error("[AgentPanel] Regenerate failed:", result?.error);
       }
@@ -829,7 +827,6 @@ export const AgentTabContent = memo(function AgentTabContent({ emailId }: { emai
     const newTaskId = crypto.randomUUID();
     followUpAgentTask(emailId, prompt);
     useAppStore.getState().updateAgentTaskId(emailId, newTaskId);
-    trackEvent("agent_follow_up", { source: "agent_panel" });
 
     // Await the IPC result — surface errors so the user doesn't see "Running" forever.
     const result = (await window.api?.agent?.run?.(

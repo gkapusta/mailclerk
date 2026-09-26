@@ -1,6 +1,5 @@
 import { useAppStore } from "../store";
 import type { DashboardEmail } from "../../shared/types";
-import { trackEvent } from "../services/posthog";
 
 /**
  * Shared batch action functions that read current state from the store.
@@ -74,11 +73,6 @@ export function batchArchive() {
       delayMs: 5000,
     });
   }
-  trackEvent("email_archived", {
-    thread_count: selectedThreadIds.size,
-    source: "batch",
-    account_count: grouped.size,
-  });
 }
 
 export function batchTrash() {
@@ -105,11 +99,6 @@ export function batchTrash() {
       delayMs: 5000,
     });
   }
-  trackEvent("email_trashed", {
-    thread_count: selectedThreadIds.size,
-    source: "batch",
-    account_count: grouped.size,
-  });
 }
 
 export function batchToggleStar() {
@@ -167,10 +156,6 @@ export function batchToggleStar() {
   }
 
   clearSelectedThreads();
-  trackEvent(anyUnstarred ? "email_starred" : "email_unstarred", {
-    thread_count: selectedThreadIds.size,
-    account_count: grouped.size,
-  });
 }
 
 export function batchMarkUnread() {
@@ -222,9 +207,5 @@ export function batchMarkUnread() {
 
   clearSelectedThreads();
   if (totalChanged > 0) {
-    trackEvent("email_marked_unread", {
-      thread_count: totalChanged,
-      account_count: grouped.size,
-    });
   }
 }

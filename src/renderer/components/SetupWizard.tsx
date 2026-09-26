@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { type AiBackendStatus, type IpcResponse, type LlmProvider } from "../../shared/types";
-import { reconfigurePostHog } from "../services/posthog";
 
 interface SetupWizardProps {
   onComplete: () => void;
 }
 
-type Step = "loading" | "credentials" | "apikey" | "oauth" | "extensions" | "analytics";
+type Step = "loading" | "credentials" | "apikey" | "oauth" | "extensions";
 
 interface ExtensionAuthInfo {
   extensionId: string;
@@ -35,9 +34,6 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
   const [extensionAuths, setExtensionAuths] = useState<ExtensionAuthInfo[]>([]);
   const [authenticatingExtension, setAuthenticatingExtension] = useState<string | null>(null);
 
-  // Analytics opt-in (default ON — session replay is bundled under analytics)
-  const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
-
   // Check what's already configured and skip to the right step.
   useEffect(() => {
     (
@@ -54,7 +50,6 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
           if (!hasLlmProvider) flow.push("apikey");
           if (!hasTokens) flow.push("oauth");
           flow.push("extensions");
-          flow.push("analytics");
           setVisibleSteps(flow);
 
           if (!hasCredentials) {
@@ -67,12 +62,12 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
             enterExtensionsStep();
           }
         } else {
-          setVisibleSteps(["credentials", "apikey", "oauth", "extensions", "analytics"]);
+          setVisibleSteps(["credentials", "apikey", "oauth", "extensions"]);
           setStep("credentials");
         }
       })
       .catch(() => {
-        setVisibleSteps(["credentials", "apikey", "oauth", "extensions", "analytics"]);
+        setVisibleSteps(["credentials", "apikey", "oauth", "extensions"]);
         setStep("credentials");
       });
   }, []);
@@ -241,13 +236,13 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
         }
         setVisibleSteps((prev) => prev.filter((s) => s !== "extensions"));
         setIsLoading(false);
-        setStep("analytics");
+        onComplete();
       }
     } catch (err) {
       console.error("[SetupWizard] getPendingAuths failed:", err);
       setVisibleSteps((prev) => prev.filter((s) => s !== "extensions"));
       setIsLoading(false);
-      setStep("analytics");
+      onComplete();
     }
   }, []);
 
@@ -568,85 +563,11 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
               )}
 
               <button
-                onClick={() => setStep("analytics")}
+                onClick={onComplete}
                 disabled={authenticatingExtension !== null}
                 className="w-full py-3 bg-blue-600 dark:bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
               >
                 Continue
-              </button>
-            </>
-          )}
-
-          {step === "analytics" && (
-            <>
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-                Help Improve Exo
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-6">
-                We collect usage data and error reports to improve the app. No email content is ever
-                sent — only app interactions and crash diagnostics. Your email address is sent so we
-                can identify you in error reports. You can change this anytime in Settings.
-              </p>
-
-              <label className="flex items-center justify-between p-4 border border-gray-200 dark:border-gray-600 rounded-lg cursor-pointer mb-6">
-                <div>
-                  <div className="font-medium text-gray-900 dark:text-gray-100">
-                    Usage Analytics
-                  </div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400">
-                    Crash reports, app usage data, and session recordings for debugging
-                  </div>
-                </div>
-                <div
-                  role="switch"
-                  aria-checked={analyticsEnabled}
-                  onClick={() => setAnalyticsEnabled(!analyticsEnabled)}
-                  className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
-                    analyticsEnabled
-                      ? "bg-blue-600 dark:bg-blue-500"
-                      : "bg-gray-300 dark:bg-gray-600"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      analyticsEnabled ? "translate-x-6" : "translate-x-1"
-                    }`}
-                  />
-                </div>
-              </label>
-
-              <button
-                onClick={async () => {
-                  setIsLoading(true);
-                  try {
-                    // Session replay is bundled with analytics — both on or both off
-                    const result = (await window.api.settings.set({
-                      posthog: { enabled: analyticsEnabled, sessionReplay: analyticsEnabled },
-                    })) as IpcResponse<void>;
-                    if (!result.success) {
-                      console.error("[SetupWizard] Failed to save analytics config");
-                      // Analytics save failure is non-critical — still complete wizard
-                    }
-                    // Only reconfigure if save succeeded — prevents runtime/persisted state divergence
-                    const apiKey = import.meta.env.VITE_POSTHOG_API_KEY;
-                    const host = import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com";
-                    if (apiKey && result.success) {
-                      reconfigurePostHog({
-                        enabled: analyticsEnabled,
-                        apiKey,
-                        host,
-                        sessionReplay: analyticsEnabled,
-                      });
-                    }
-                    onComplete();
-                  } finally {
-                    setIsLoading(false);
-                  }
-                }}
-                disabled={isLoading}
-                className="w-full py-3 bg-blue-600 dark:bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-              >
-                Get Started
               </button>
             </>
           )}

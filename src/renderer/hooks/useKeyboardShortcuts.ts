@@ -4,7 +4,6 @@ import { batchArchive, batchTrash, batchMarkUnread, batchToggleStar } from "./us
 import { markNavigationActive } from "./useSyncBuffer";
 import { mergeAndThreadSearchResults } from "../utils/searchResults";
 import { draftMatchesSplit } from "../utils/split-conditions";
-import { trackEvent } from "../services/posthog";
 
 declare global {
   interface Window {
@@ -554,7 +553,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           archiveReadyThreadIds: isArchiveReady ? [selectedThreadId] : undefined,
         });
         // Tracks intent — user may still undo within 5 s
-        trackEvent("email_archived", { thread_count: 1, source: "keyboard" });
       };
 
       // --- Helper: trash selected thread ---
@@ -618,7 +616,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           delayMs: 5000,
         });
         // Tracks intent — user may still undo within 5 s
-        trackEvent("email_trashed", { thread_count: 1, source: "keyboard" });
       };
 
       // --- Helper: mark selected thread as unread ---

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useAppStore } from "../store";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
-import { trackEvent } from "../services/posthog";
 import { createSearchResponseGuard } from "../utils/search-response-guard";
 
 type SearchResult = {
@@ -167,8 +166,6 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       onClose();
       return;
     }
-
-    trackEvent("search_performed");
 
     // Close modal immediately and show SearchResultsView with loading state.
     // setActiveSearch closes the modal, sets remoteSearchStatus: 'searching'.
