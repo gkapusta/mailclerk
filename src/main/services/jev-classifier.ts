@@ -13,21 +13,15 @@
  */
 import {
   TypeSafeClient,
-  type ChoiceQuestion,
   type EntryType,
   type NoulQuestion,
   type Questions,
-  type ScoreQuestion,
 } from "@typesafe-ai/sdk";
 import { z } from "zod";
 import {
-  EMAIL_CATEGORIES,
-  EMAIL_TAGS,
-  EmailCategorySchema,
   OPENROUTER_BASE_URL,
   type ClassifierConfig,
-  type EmailCategory,
-  type EmailTag,
+  type LabelDefinition,
 } from "../../shared/types";
 import { getOpenRouterApiKey, recordExternalCall } from "./llm-service";
 import { createLogger } from "./logger";
@@ -43,7 +37,7 @@ export interface JevSettings {
   model: string;
   yesThreshold: number;
   noThreshold: number;
-  categoryConfidence: number;
+  labelThreshold: number;
 }
 
 /** Jev settings when the classifier should run, or null when triage goes straight to the LLM. */
@@ -53,7 +47,7 @@ export function jevSettingsFrom(config: ClassifierConfig): JevSettings | null {
     model: config.jevModel,
     yesThreshold: config.yesThreshold,
     noThreshold: config.noThreshold,
-    categoryConfidence: config.categoryConfidence,
+    labelThreshold: config.labelThreshold,
   };
 }
 
@@ -93,13 +87,6 @@ export function decide(p: number, settings: JevSettings, model: string): JevDeci
 }
 
 const NoulAnswerSchema = z.object({ type: z.literal("noul"), noul: z.number() });
-const ChoiceAnswerSchema = z.object({
-  type: z.literal("choice"),
-  choice: z.string(),
-  confidence: z.number(),
-  probabilities: z.record(z.string(), z.number()),
-});
-const ScoreAnswerSchema = z.object({ type: z.literal("score"), score: z.number() });
 
 /**
  * One System One call with any number of questions (Jev reads the state once
@@ -172,86 +159,53 @@ export async function askJev(args: {
 
 export interface TriageAnswers {
   needsReply: JevDecision;
-  category: {
-    choice: EmailCategory;
-    confidence: number;
-    probabilities: Partial<Record<EmailCategory, number>>;
-    /** Categories ordered by probability, highest first. */
-    ranked: EmailCategory[];
-  };
-  urgency: number;
-  tags: EmailTag[];
+  /** Jev's p(yes) per label id. */
+  labelProbabilities: Record<string, number>;
 }
 
-const CATEGORY_QUESTION: ChoiceQuestion = {
-  type: "choice",
-  instructions:
-    "Which category best describes `message` from the point of view of the user at `user_email`?",
-  criteria: Object.fromEntries(EMAIL_CATEGORIES.map((c) => [c.id, c.description])),
-};
-
-const URGENCY_QUESTION: ScoreQuestion = {
-  type: "score",
-  instructions: "How urgent is `message` for the user at `user_email`?",
-  criteria: [
-    "Low: can wait a week or more, or needs nothing from the user",
-    "Normal: should be handled in the next few days",
-    "High: should be handled today",
-    "Urgent: needs the user right now; something is blocked or time-critical",
-  ],
-};
-
-/** Tags are low-stakes hints, so a plain majority is enough. */
-const TAG_THRESHOLD = 0.5;
+/**
+ * One label as its own yes/no question. The label name is framing; the
+ * description carries the actual condition, since Jev reads it literally.
+ */
+function labelQuestion(label: LabelDefinition): NoulQuestion {
+  return {
+    type: "noul",
+    instructions: {
+      question: "Does `message` match `label`, from the point of view of the user at `user_email`?",
+      label: { name: label.name, matches_when: label.description },
+    },
+  };
+}
 
 /**
- * Full triage in one Jev call: needs-reply (noul), category (choice),
- * urgency (score) and each tag (noul). A customized analysis prompt applies to
- * the needs-reply and category questions.
+ * Full triage in one Jev call: needs-reply plus one yes/no per label, all
+ * answered in parallel against the same state. A customized analysis prompt
+ * applies to the needs-reply question.
  */
 export async function triageWithJev(args: {
   settings: JevSettings;
+  labels: readonly LabelDefinition[];
   state: EntryType;
   customRules: string | null;
   caller: string;
   emailId?: string;
   accountId?: string;
 }): Promise<TriageAnswers> {
+  // Question keys are positional: label ids are user data and needn't be
+  // valid keys, and keys aren't shown to the model anyway.
   const questions: Questions = {
     needs_reply: withCustomRules(NEEDS_REPLY_QUESTION, args.customRules),
-    category: withCustomRules(CATEGORY_QUESTION, args.customRules),
-    urgency: URGENCY_QUESTION,
-    ...Object.fromEntries(
-      EMAIL_TAGS.map((t) => [
-        `tag_${t.id}`,
-        { type: "noul", instructions: t.question } satisfies NoulQuestion,
-      ]),
-    ),
+    ...Object.fromEntries(args.labels.map((l, i) => [`label_${i}`, labelQuestion(l)])),
   };
   const { model, answers } = await runJev({ ...args, questions });
 
-  const category = ChoiceAnswerSchema.parse(answers.category);
-  const probabilities: Partial<Record<EmailCategory, number>> = {};
-  for (const [id, p] of Object.entries(category.probabilities)) {
-    const parsed = EmailCategorySchema.safeParse(id);
-    if (parsed.success) probabilities[parsed.data] = p;
-  }
-  const ranked = (Object.keys(probabilities) as EmailCategory[]).sort(
-    (a, b) => (probabilities[b] ?? 0) - (probabilities[a] ?? 0),
-  );
-
+  const labelProbabilities: Record<string, number> = {};
+  args.labels.forEach((l, i) => {
+    labelProbabilities[l.id] = NoulAnswerSchema.parse(answers[`label_${i}`]).noul;
+  });
   return {
     needsReply: decide(NoulAnswerSchema.parse(answers.needs_reply).noul, args.settings, model),
-    category: {
-      choice: EmailCategorySchema.parse(category.choice),
-      confidence: category.confidence,
-      probabilities,
-      ranked,
-    },
-    urgency: ScoreAnswerSchema.parse(answers.urgency).score,
-    tags: EMAIL_TAGS.filter(
-      (t) => NoulAnswerSchema.parse(answers[`tag_${t.id}`]).noul >= TAG_THRESHOLD,
-    ).map((t) => t.id),
+    labelProbabilities,
   };
 }
 
@@ -298,10 +252,7 @@ export const NEEDS_REPLY_QUESTION: NoulQuestion = {
  * literally, so the custom text goes in its own named field rather than being
  * merged into the question.
  */
-export function withCustomRules<Q extends NoulQuestion | ChoiceQuestion>(
-  question: Q,
-  customRules: string | null,
-): Q {
+export function withCustomRules(question: NoulQuestion, customRules: string | null): NoulQuestion {
   if (!customRules) return question;
   return {
     ...question,

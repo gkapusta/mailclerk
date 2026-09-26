@@ -20,6 +20,7 @@ import { SnippetsEditor } from "./SnippetsEditor";
 import { MemoriesTab } from "./MemoriesTab";
 import { ExtensionsTab } from "./ExtensionsTab";
 import { AiSettingsSection } from "./AiSettingsSection";
+import { LabelsSettings } from "./LabelsSettings";
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -1000,6 +1001,7 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
               </div>
 
               {generalConfig && generalConfigFresh && <AiSettingsSection config={generalConfig} />}
+              {generalConfig && generalConfigFresh && <LabelsSettings config={generalConfig} />}
 
               <UsageCostSection />
 
@@ -1550,9 +1552,9 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                     </button>
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Each email is categorized as PRIORITY (needs a reply) or OTHER. Customize the
-                    rules below to control how emails are triaged. The required output format is
-                    handled automatically.
+                    Decides whether an email needs a reply (drives the Reply pill and auto-drafts).
+                    Used by the fallback model, and passed to Jev as extra rules once customized.
+                    The required output format is handled automatically.
                   </p>
                   <textarea
                     value={analysisPrompt}

@@ -16,7 +16,6 @@ import type {
   DraftMemory,
   SendAsAlias,
   Classification,
-  EmailCategory,
 } from "../../shared/types";
 import { ClassificationSchema } from "../../shared/types";
 import { createLogger } from "../services/logger";
@@ -993,24 +992,12 @@ export function setClassification(emailId: string, classification: Classificatio
     .run(JSON.stringify(classification), emailId);
 }
 
-/** Record the user's category choice; returns the updated classification, or null if unanalyzed. */
-export function setCategoryOverride(
-  emailId: string,
-  category: EmailCategory,
-): Classification | null {
+/** Record the user's label choice; returns the updated classification, or null if unanalyzed. */
+export function setLabelsOverride(emailId: string, labels: string[]): Classification | null {
   const db = getDatabase();
-  const row = db.prepare("SELECT classification FROM analyses WHERE email_id = ?").get(emailId) as
-    | { classification: string | null }
-    | undefined;
+  const row = db.prepare("SELECT 1 FROM analyses WHERE email_id = ?").get(emailId);
   if (!row) return null;
-  const previous = parseClassification(row.classification);
-  const next: Classification = {
-    category,
-    confidence: null,
-    urgency: previous?.urgency ?? null,
-    tags: previous?.tags ?? [],
-    decidedBy: "user",
-  };
+  const next: Classification = { labels, decidedBy: "user" };
   db.prepare("UPDATE analyses SET classification = ? WHERE email_id = ?").run(
     JSON.stringify(next),
     emailId,
@@ -1018,16 +1005,29 @@ export function setCategoryOverride(
   return next;
 }
 
+/** Clear inbox labels so the prefetch backfill re-labels them (after the label set changes). */
+export function clearInboxLabels(): number {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `UPDATE analyses SET classification = NULL
+       WHERE classification IS NOT NULL AND email_id IN (
+         SELECT id FROM emails WHERE label_ids IS NULL OR label_ids LIKE '%"INBOX"%'
+       )`,
+    )
+    .run().changes;
+}
+
 /**
- * Categories of this sender's recent emails, newest first — the classifier's
+ * Labels on this sender's recent emails, newest first — the classifier's
  * only way to learn from corrections (Jev has no per-account training).
  */
-export function getSenderCategoryHistory(
+export function getSenderLabelHistory(
   senderEmail: string,
   accountId: string,
   excludeEmailId: string,
   limit = 5,
-): Array<{ subject: string; category: EmailCategory; setByUser: boolean }> {
+): Array<{ subject: string; labels: string[]; setByUser: boolean }> {
   const db = getDatabase();
   const rows = db
     .prepare(
@@ -1041,15 +1041,11 @@ export function getSenderCategoryHistory(
     subject: string;
     classification: string;
   }>;
-  const history: Array<{ subject: string; category: EmailCategory; setByUser: boolean }> = [];
+  const history: Array<{ subject: string; labels: string[]; setByUser: boolean }> = [];
   for (const row of rows) {
     const c = parseClassification(row.classification);
     if (c)
-      history.push({
-        subject: row.subject,
-        category: c.category,
-        setByUser: c.decidedBy === "user",
-      });
+      history.push({ subject: row.subject, labels: c.labels, setByUser: c.decidedBy === "user" });
   }
   // Corrections carry the most signal; keep them ahead of automatic labels.
   return history.sort((a, b) => Number(b.setByUser) - Number(a.setByUser)).slice(0, limit);

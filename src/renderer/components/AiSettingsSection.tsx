@@ -26,7 +26,7 @@ const FEATURES: { key: Feature; label: string; description: string }[] = [
   {
     key: "analysis",
     label: "Email Analysis",
-    description: "Triage fallback when Jev is unsure or off",
+    description: "Needs-reply when Jev is unsure; labels when Jev is off",
   },
   { key: "drafts", label: "Draft Generation", description: "Writing reply drafts" },
   { key: "refinement", label: "Draft Refinement", description: "Improving drafts from feedback" },
@@ -250,9 +250,9 @@ export function AiSettingsSection({ config }: { config: Config }) {
         <div className="mb-3">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100">Triage Classifier</h3>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Jev (TypeSafe, via OpenRouter) answers “needs a reply?” and the category in one ~100 ms
-            call with calibrated probabilities. Uncertain answers go to the Email Analysis model
-            below.
+            Jev (TypeSafe, via OpenRouter) answers “needs a reply?” and every auto label in one ~100
+            ms call with calibrated probabilities. An uncertain needs-reply answer goes to the Email
+            Analysis model below; labels use the threshold.
           </p>
         </div>
         <div className="space-y-3">
@@ -335,30 +335,30 @@ export function AiSettingsSection({ config }: { config: Config }) {
               </div>
               <div className="flex items-center gap-3">
                 <label
-                  htmlFor="category-confidence"
+                  htmlFor="label-threshold"
                   className="text-sm font-medium w-44 text-gray-700 dark:text-gray-300"
                 >
-                  Category confidence
+                  Label threshold
                 </label>
                 <input
-                  id="category-confidence"
+                  id="label-threshold"
                   type="number"
-                  min={0}
-                  max={1}
+                  min={0.05}
+                  max={0.95}
                   step={0.05}
-                  value={form.classifier.categoryConfidence}
+                  value={form.classifier.labelThreshold}
                   onChange={(e) =>
                     update({
                       classifier: {
                         ...form.classifier,
-                        categoryConfidence: Number(e.target.value),
+                        labelThreshold: Number(e.target.value),
                       },
                     })
                   }
                   className={`w-20 ${inputClass}`}
                 />
                 <span className="text-xs text-gray-500 dark:text-gray-400">
-                  Below this, the Email Analysis model picks from Jev&apos;s top 3 categories
+                  A label applies when Jev&apos;s probability reaches this
                 </span>
               </div>
               {jevNeedsKey && (

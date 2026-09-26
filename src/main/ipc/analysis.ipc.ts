@@ -1,10 +1,17 @@
+import { z } from "zod";
 import { ipcMain, BrowserWindow } from "electron";
-import { jevSettingsFrom } from "../services/jev-classifier";
 import { EmailAnalyzer } from "../services/email-analyzer";
-import { getEmail, saveAnalysis, getInboxEmails, getAccounts, setCategoryOverride } from "../db";
-import { getConfig, getFeatureModelConfig, getClassifierConfig } from "./settings.ipc";
 import {
-  EmailCategorySchema,
+  getEmail,
+  saveAnalysis,
+  getInboxEmails,
+  getAccounts,
+  setLabelsOverride,
+  clearInboxLabels,
+} from "../db";
+import { prefetchService } from "../services/prefetch-service";
+import { getConfig, getFeatureModelConfig, getTriageOptions } from "./settings.ipc";
+import {
   type Classification,
   type IpcResponse,
   type DashboardEmail,
@@ -42,12 +49,7 @@ function getAnalyzer(): EmailAnalyzer {
   if (!analyzer) {
     const config = getConfig();
     const { model, provider } = getFeatureModelConfig("analysis");
-    analyzer = new EmailAnalyzer(
-      model,
-      config.analysisPrompt,
-      provider,
-      jevSettingsFrom(getClassifierConfig()),
-    );
+    analyzer = new EmailAnalyzer(model, config.analysisPrompt, provider, getTriageOptions());
   }
   return analyzer;
 }
@@ -277,20 +279,28 @@ export function registerAnalysisIpc(): void {
     },
   );
 
-  // The user's category choice. Stored as decidedBy "user"; the classifier
+  // The user's label choice. Stored as decidedBy "user"; the classifier
   // reads recent choices for the same sender back as sender_history.
   ipcMain.handle(
-    "analysis:set-category",
+    "analysis:set-labels",
     async (
       _,
-      { emailId, category }: { emailId: string; category: unknown },
+      { emailId, labels }: { emailId: string; labels: unknown },
     ): Promise<IpcResponse<Classification>> => {
-      const parsed = EmailCategorySchema.safeParse(category);
-      if (!parsed.success) return { success: false, error: "Unknown category" };
-      const classification = setCategoryOverride(emailId, parsed.data);
+      const parsed = z.array(z.string()).safeParse(labels);
+      if (!parsed.success) return { success: false, error: "Invalid labels" };
+      const classification = setLabelsOverride(emailId, parsed.data);
       if (!classification) return { success: false, error: "Email has not been analyzed yet" };
-      log.info(`[Analysis] Category set by user for ${emailId}: ${parsed.data}`);
+      log.info(`[Analysis] Labels set by user for ${emailId}: ${parsed.data.join(", ")}`);
       return { success: true, data: classification };
     },
   );
+
+  // Re-label the inbox after the label set changed (user corrections included).
+  ipcMain.handle("analysis:relabel-inbox", async (): Promise<IpcResponse<{ cleared: number }>> => {
+    const cleared = clearInboxLabels();
+    log.info(`[Analysis] Cleared labels on ${cleared} inbox emails for re-labeling`);
+    prefetchService.requeueClassification();
+    return { success: true, data: { cleared } };
+  });
 }

@@ -1,24 +1,26 @@
 import { useState, useEffect } from "react";
-import {
-  EMAIL_CATEGORIES,
-  EmailCategorySchema,
-  type Classification,
-  type DashboardEmail,
-} from "../../shared/types";
+import type { Classification, DashboardEmail } from "../../shared/types";
 import { useAppStore } from "../store";
-import { CategoryBadge } from "./CategoryBadge";
+import { LabelChips, LABEL_CHIP_CLASSES } from "./LabelChips";
 
-/** Category chip with a picker; a change is saved as the user's correction. */
-function CategoryPicker({ email }: { email: DashboardEmail }) {
+/** Label chips with a checklist; each toggle is saved as the user's correction. */
+function LabelPicker({ email }: { email: DashboardEmail }) {
   const updateEmail = useAppStore((s) => s.updateEmail);
-  const classification = email.analysis?.classification;
-  if (!classification || !email.analysis) return null;
+  const definitions = useAppStore((s) => s.labelDefinitions);
+  const [open, setOpen] = useState(false);
   const analysis = email.analysis;
+  if (!analysis) return null;
+  const classification: Classification = analysis.classification ?? {
+    labels: [],
+    decidedBy: "user",
+  };
 
-  const onChange = async (value: string) => {
-    const category = EmailCategorySchema.safeParse(value);
-    if (!category.success || category.data === classification.category) return;
-    const result = (await window.api.analysis.setCategory(email.id, category.data)) as {
+  const toggle = async (labelId: string) => {
+    const has = classification.labels.includes(labelId);
+    const next = has
+      ? classification.labels.filter((id) => id !== labelId)
+      : [...classification.labels, labelId];
+    const result = (await window.api.analysis.setLabels(email.id, next)) as {
       success: boolean;
       data?: Classification;
     };
@@ -28,29 +30,56 @@ function CategoryPicker({ email }: { email: DashboardEmail }) {
   };
 
   return (
-    <span className="relative inline-flex items-center">
-      <CategoryBadge classification={classification} className="text-xs px-2 py-0.5" />
-      {/* Invisible native select over the chip: keyboard- and screen-reader-friendly. */}
-      <select
-        aria-label="Category"
-        value={classification.category}
-        onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 opacity-0 cursor-pointer"
+    <span className="relative inline-flex items-center gap-1">
+      <LabelChips classification={classification} className="text-xs px-2 py-0.5" max={5} />
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label="Edit labels"
+        className="text-xs text-gray-400 hover:text-blue-500 dark:hover:text-blue-400"
       >
-        {EMAIL_CATEGORIES.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.label}
-          </option>
-        ))}
-      </select>
+        {classification.labels.length === 0 ? "+ Label" : "Edit"}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute left-0 top-full mt-1 z-20 w-56 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg py-1"
+          onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        >
+          {definitions.map((label) => (
+            <label
+              key={label.id}
+              className="flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              <input
+                type="checkbox"
+                checked={classification.labels.includes(label.id)}
+                onChange={() => toggle(label.id)}
+                className="rounded"
+              />
+              <span className={`rounded px-1.5 py-0.5 ${LABEL_CHIP_CLASSES[label.color]}`}>
+                {label.name}
+              </span>
+            </label>
+          ))}
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="w-full text-right px-3 pt-1 text-xs text-gray-400 hover:text-gray-600"
+          >
+            Done
+          </button>
+        </div>
+      )}
     </span>
   );
 }
 
-// Binary classification options: Priority (needs reply) vs Other.
+// Needs-reply override (drives auto-drafting; independent of labels).
 const OPTIONS = [
-  { value: "priority" as const, label: "Priority", needsReply: true },
-  { value: "other" as const, label: "Other", needsReply: false },
+  { value: "priority" as const, label: "Needs reply", needsReply: true },
+  { value: "other" as const, label: "No reply", needsReply: false },
 ];
 
 type OptionValue = (typeof OPTIONS)[number]["value"];
@@ -59,7 +88,7 @@ function currentValue(analysis: { needsReply: boolean }): OptionValue {
   return analysis.needsReply ? "priority" : "other";
 }
 
-/** Interactive analysis section with Priority/Other override and optional memory reason. */
+/** Analysis bar: needs-reply override (with optional memory reason) and label editing. */
 export function AnalysisPrioritySection({
   email,
   onAnalysisUpdated,
@@ -117,9 +146,9 @@ export function AnalysisPrioritySection({
                 : "text-gray-500 dark:text-gray-400"
             }`}
           >
-            {analysis.needsReply ? "Priority" : "Other"}
+            {analysis.needsReply ? "Needs reply" : "No reply"}
           </span>
-          <CategoryPicker email={email} />
+          <LabelPicker email={email} />
           <span className="text-gray-300 dark:text-gray-600">·</span>
           <span className="text-gray-400 dark:text-gray-500 flex-1">{analysis.reason}</span>
           <button

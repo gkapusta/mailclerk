@@ -1,7 +1,7 @@
 import { useMemo, memo } from "react";
 import { useAppStore, useThreadedEmails, type EmailThread } from "../store";
 import { threadMatchesSplit as threadMatchesSplitShared } from "../utils/split-conditions";
-import type { InboxSplit } from "../../shared/types";
+import { isRoutedToOther, type InboxSplit } from "../../shared/types";
 
 // Thin wrapper around the shared util so the rest of the file can pass
 // EmailThread objects directly. The shared util takes the latestEmail to
@@ -55,7 +55,8 @@ function SplitTabsImpl() {
   const setCurrentSplitId = useAppStore((state) => state.setCurrentSplitId);
   const recentlyUnsnoozedThreadIds = useAppStore((state) => state.recentlyUnsnoozedThreadIds);
   const localDrafts = useAppStore((state) => state.localDrafts);
-  const { threads, needsReply, done, snoozedCount } = useThreadedEmails();
+  const { threads, snoozedCount } = useThreadedEmails();
+  const labelDefinitions = useAppStore((state) => state.labelDefinitions);
 
   // Filter splits for current account. In unified mode (currentAccountId
   // === null) include every account's splits — threadMatchesSplit enforces
@@ -91,17 +92,13 @@ function SplitTabsImpl() {
   const counts = useMemo(() => {
     const map = new Map<string | null, number>();
 
-    const inboxCount = threads.filter(isNonExclusive).length;
-    map.set(null, inboxCount); // "All" tab
-    // "Priority" tab: emails classified as Priority (needsReply + done)
-    const priorityThreads = [...needsReply, ...done].filter(isNonExclusive);
-    const priorityCount = priorityThreads.length;
-    map.set("__priority__", priorityCount);
-    // "Other" tab: everything in All minus Priority
-    const priorityThreadIds = new Set(priorityThreads.map((t) => t.threadId));
-    const otherCount = threads
-      .filter(isNonExclusive)
-      .filter((t) => !priorityThreadIds.has(t.threadId)).length;
+    const inboxThreads = threads.filter(isNonExclusive);
+    map.set(null, inboxThreads.length); // "All" tab
+    // Important / Other: routed by labels with "Move to Other"
+    const otherCount = inboxThreads.filter((t) =>
+      isRoutedToOther(t.analysis?.classification, labelDefinitions),
+    ).length;
+    map.set("__important__", inboxThreads.length - otherCount);
     map.set("__other__", otherCount);
 
     for (const split of splits) {
@@ -110,7 +107,7 @@ function SplitTabsImpl() {
     }
 
     return map;
-  }, [threads, needsReply, done, splits, isNonExclusive]);
+  }, [threads, splits, isNonExclusive, labelDefinitions]);
 
   // Sort splits by order. In unified mode, two accounts may have splits with
   // the same name (e.g. both have "Newsletter") — disambiguate with a "(2)",
@@ -126,16 +123,16 @@ function SplitTabsImpl() {
     });
   }, [splits, currentAccountId]);
 
-  // Always show the tab bar — Priority and Other always visible; All on the far right
+  // Always show the tab bar — Important and Other always visible; All on the far right
   return (
     <div className="flex h-10 border-b border-gray-200 dark:border-gray-700 px-2 overflow-x-auto">
-      {/* Primary tabs: Priority, Other */}
+      {/* Primary tabs: Important, Other */}
       <Tab
-        active={currentSplitId === "__priority__"}
-        onClick={() => setCurrentSplitId("__priority__")}
-        count={counts.get("__priority__")}
+        active={currentSplitId === "__important__"}
+        onClick={() => setCurrentSplitId("__important__")}
+        count={counts.get("__important__")}
       >
-        Priority
+        Important
       </Tab>
       <Tab
         active={currentSplitId === "__other__"}

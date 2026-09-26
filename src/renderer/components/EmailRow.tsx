@@ -1,7 +1,7 @@
 import { memo } from "react";
-import { CategoryBadge } from "./CategoryBadge";
+import { LabelChips } from "./LabelChips";
 import type { InboxDensity, SnoozedEmail } from "../../shared/types";
-import { useAppStore, type EmailThread } from "../store";
+import type { EmailThread } from "../store";
 import { formatSnoozeTime } from "./SnoozeMenu";
 
 interface EmailRowProps {
@@ -84,16 +84,9 @@ function decodeHtmlEntities(text: string): string {
 
 // Get the row's status pill. Returns null when no pill should render.
 //
-// Pills only show in non-priority tabs (the Priority tab is implicitly all
-// priority emails, so the pill would just be visual noise there). When the tab
-// is mixed (All / custom splits / Drafts / Snoozed / Other),
-// the pill helps the user spot priority emails vs. completed drafts.
-function getPriorityLabel(
-  thread: EmailThread,
-  inPriorityTab: boolean,
-): { text: string; className: string } | null {
-  if (inPriorityTab) return null;
-
+// Needs-reply is independent of labels (it drives auto-drafting), so it gets
+// its own pill in every tab: "Reply" until answered, "Done" once a draft was sent.
+function getPriorityLabel(thread: EmailThread): { text: string; className: string } | null {
   if (thread.draft?.status === "created") {
     return {
       text: "Done",
@@ -103,7 +96,7 @@ function getPriorityLabel(
 
   if (thread.analysis?.needsReply && !thread.userReplied) {
     return {
-      text: "Priority",
+      text: "Reply",
       className: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300",
     };
   }
@@ -132,8 +125,7 @@ export const EmailRow = memo(
       : formatRelativeDate(thread.latestReceivedEmail.date);
     const rawSnippet = thread.latestEmail.snippet || "";
     const snippet = decodeHtmlEntities(rawSnippet);
-    const currentSplitId = useAppStore((state) => state.currentSplitId);
-    const priorityLabel = getPriorityLabel(thread, currentSplitId === "__priority__");
+    const priorityLabel = getPriorityLabel(thread);
     // Fallback to "default" if stored density is unrecognized (e.g. removed "comfortable")
     const ds = densityStyles[density] ?? densityStyles.default;
 
@@ -220,10 +212,11 @@ export const EmailRow = memo(
           )}
 
           {thread.analysis?.classification && (
-            <CategoryBadge
+            <LabelChips
               classification={thread.analysis.classification}
               inverted={isSelected && !isChecked}
               className={ds.priorityBadge}
+              max={2}
             />
           )}
 

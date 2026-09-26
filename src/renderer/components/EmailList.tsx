@@ -110,7 +110,7 @@ function EmailListImpl() {
 
   const isDraftsView = currentSplitId === "__drafts__";
   const isSnoozedView = currentSplitId === "__snoozed__";
-  const _isPriorityView = currentSplitId === "__priority__";
+  const _isPriorityView = currentSplitId === "__important__";
   const isSentView = currentSplitId === "__sent__";
 
   // Filter local drafts for the current account
@@ -390,7 +390,7 @@ function EmailListImpl() {
         // "Other" is a catch-all for low-priority — don't surface drafts here
         draftsToShow = [];
       } else {
-        // "All", "Priority" — show all drafts
+        // "All", "Important" — show all drafts
         draftsToShow = localDrafts;
       }
       for (const draft of draftsToShow) {
@@ -494,7 +494,7 @@ function EmailListImpl() {
         <div className="flex items-center gap-1">
           <button
             onClick={() => {
-              if (isSentView) setCurrentSplitId("__priority__");
+              if (isSentView) setCurrentSplitId("__important__");
             }}
             className={`px-2 py-1 text-sm font-medium rounded transition-colors focus:outline-none ${
               !isSentView

@@ -1,14 +1,13 @@
+import { z } from "zod";
 import { createMessage } from "./llm-service";
 import {
   AnalysisResultSchema,
   ANALYSIS_JSON_FORMAT,
   DEFAULT_ANALYSIS_PROMPT,
-  EMAIL_CATEGORIES,
-  EmailCategorySchema,
   type AnalysisResult,
   type Classification,
   type Email,
-  type EmailCategory,
+  type LabelDefinition,
   type LlmProvider,
 } from "../../shared/types";
 import { stripQuotedContent } from "./strip-quoted-content";
@@ -150,44 +149,38 @@ Output: {"needs_reply": true, "reason": "Action required - update external docum
 
 Now analyze the following email:`;
 
+/** What the analyzer needs for triage beyond the LLM: Jev (optional) and the label set. */
+export interface TriageOptions {
+  /** Null skips Jev: the LLM decides needs-reply and labels alone. */
+  jev: JevSettings | null;
+  labels: LabelDefinition[];
+}
+
 export class EmailAnalyzer {
   private model: string;
   private customPrompt: string | null;
   private provider: LlmProvider;
-  private jev: JevSettings | null;
+  private triage: TriageOptions;
 
-  /**
-   * @param jev When set, Jev decides first and only unsure cases reach the LLM
-   *   (`model` on `provider`). Null skips Jev entirely.
-   */
   constructor(
     model: string,
     prompt: string | undefined,
     provider: LlmProvider,
-    jev: JevSettings | null = null,
+    triage: TriageOptions = { jev: null, labels: [] },
   ) {
     this.model = model;
     // Only use custom prompt if it differs from default
     this.customPrompt = prompt && prompt !== DEFAULT_ANALYSIS_PROMPT ? prompt : null;
     this.provider = provider;
-    this.jev = jev;
+    this.triage = triage;
   }
 
   async analyze(email: Email, userEmail?: string, accountId?: string): Promise<AnalysisResult> {
-    let triage: TriageAnswers | null = null;
-    let jevNote = "";
-    if (this.jev) {
-      try {
-        triage = await this.triageWithJev(this.jev, email, userEmail, accountId);
-      } catch {
-        // Jev unavailable: the LLM decides alone. runJev already logged and recorded it.
-        jevNote = " [Jev unavailable]";
-      }
-    }
+    const { answers, jevNote } = await this.askJev(email, userEmail, accountId);
 
     // Needs-reply: a confident Jev answer is final; otherwise the LLM prompt decides.
     let needsReply: { needs_reply: boolean; reason: string };
-    const decision = triage?.needsReply;
+    const decision = answers?.needsReply;
     const pct = decision ? Math.round(decision.p * 100) : 0;
     if (decision?.outcome === "yes") {
       needsReply = { needs_reply: true, reason: `Jev: needs a reply (${pct}% likely)` };
@@ -199,78 +192,81 @@ export class EmailAnalyzer {
       needsReply = { needs_reply: llm.needs_reply, reason: llm.reason + note };
     }
 
-    const classification = await this.classify(email, triage);
+    const classification = await this.labelsFrom(email, answers);
     return classification ? { ...needsReply, classification } : needsReply;
   }
 
   /**
-   * Category only, for emails analyzed before categories existed. Leaves the
-   * needs-reply decision alone so backfilling can't flip it (and re-trigger
-   * auto-drafts).
+   * Labels only, for emails analyzed before labels existed or after the label
+   * set changed. Leaves needs-reply alone so relabeling can't flip it (and
+   * re-trigger auto-drafts).
    */
   async classifyOnly(
     email: Email,
     userEmail?: string,
     accountId?: string,
   ): Promise<Classification | undefined> {
-    let triage: TriageAnswers | null = null;
-    if (this.jev) {
-      try {
-        triage = await this.triageWithJev(this.jev, email, userEmail, accountId);
-      } catch {
-        // Fall through to the LLM pick.
-      }
+    const { answers } = await this.askJev(email, userEmail, accountId);
+    return this.labelsFrom(email, answers);
+  }
+
+  private async askJev(
+    email: Email,
+    userEmail: string | undefined,
+    accountId: string | undefined,
+  ): Promise<{ answers: TriageAnswers | null; jevNote: string }> {
+    if (!this.triage.jev) return { answers: null, jevNote: "" };
+    try {
+      return {
+        answers: await this.triageWithJev(this.triage.jev, email, userEmail, accountId),
+        jevNote: "",
+      };
+    } catch {
+      // Jev unavailable: the LLM decides alone. runJev already logged and recorded it.
+      return { answers: null, jevNote: " [Jev unavailable]" };
     }
-    return this.classify(email, triage);
   }
 
   /**
-   * Category: Jev's pick when it is confident; otherwise the LLM chooses among
-   * Jev's top three (or all categories when Jev didn't run). Failure leaves the
-   * email uncategorized so the next prefetch pass retries it.
+   * Labels are final from Jev (p ≥ labelThreshold); without Jev one LLM call
+   * picks them. Failure leaves the email unlabeled so the next prefetch pass
+   * retries it.
    */
-  private async classify(
+  private async labelsFrom(
     email: Email,
-    triage: TriageAnswers | null,
+    answers: TriageAnswers | null,
   ): Promise<Classification | undefined> {
-    const fromJev = {
-      urgency: triage?.urgency ?? null,
-      tags: triage?.tags ?? [],
-      probabilities: triage?.category.probabilities,
-    };
-    if (triage && this.jev && triage.category.confidence >= this.jev.categoryConfidence) {
+    const { jev, labels } = this.triage;
+    if (labels.length === 0) return { labels: [], decidedBy: jev ? "jev" : "llm" };
+    if (answers && jev) {
       return {
-        ...fromJev,
-        category: triage.category.choice,
-        confidence: triage.category.confidence,
+        labels: labels
+          .filter((l) => (answers.labelProbabilities[l.id] ?? 0) >= jev.labelThreshold)
+          .map((l) => l.id),
+        probabilities: answers.labelProbabilities,
         decidedBy: "jev",
       };
     }
-    const candidates = triage ? triage.category.ranked.slice(0, 3) : undefined;
     try {
-      const category = await this.pickCategoryWithLlm(email, candidates);
-      return { ...fromJev, category, confidence: null, decidedBy: "llm" };
+      return { labels: await this.pickLabelsWithLlm(email), decidedBy: "llm" };
     } catch (err) {
-      log.warn({ err, emailId: email.id }, "Category fallback failed");
+      log.warn({ err, emailId: email.id }, "Label fallback failed");
       return undefined;
     }
   }
 
-  private async pickCategoryWithLlm(
-    email: Email,
-    candidates: EmailCategory[] | undefined,
-  ): Promise<EmailCategory> {
-    const options = EMAIL_CATEGORIES.filter((c) => !candidates || candidates.includes(c.id));
+  private async pickLabelsWithLlm(email: Email): Promise<string[]> {
+    const { labels } = this.triage;
     const response = await createMessage(
       {
         model: this.model,
-        max_tokens: 50,
-        system: `You sort emails into categories. Pick exactly one category for the email.
+        max_tokens: 200,
+        system: `You tag emails with labels. An email can have several labels or none.
 
-CATEGORIES:
-${options.map((c) => `- ${c.id}: ${c.description}`).join("\n")}
+LABELS:
+${labels.map((l) => `- ${l.id}: ${l.name} — ${l.description}`).join("\n")}
 
-Respond with ONLY the category id, nothing else.`,
+Respond with ONLY a JSON array of the ids that apply, e.g. ["${labels[0].id}"] or [].`,
         messages: [
           {
             role: "user",
@@ -280,16 +276,14 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
           },
         ],
       },
-      { caller: "email-analyzer-category", emailId: email.id, provider: this.provider },
+      { caller: "email-analyzer-labels", emailId: email.id, provider: this.provider },
     );
     const block = response.content.find((b) => b.type === "text");
     const text = block?.type === "text" ? block.text : "";
-    const id = text.trim().replace(/^[`"'\s]+|[`"'.\s]+$/g, "");
-    const parsed = EmailCategorySchema.safeParse(id);
-    if (parsed.success && options.some((o) => o.id === parsed.data)) return parsed.data;
-    // Unparseable answer: Jev's top pick is still the best guess we have.
-    if (candidates?.[0]) return candidates[0];
-    throw new Error(`Unrecognized category from LLM: ${text.slice(0, 40)}`);
+    const parsed = z.array(z.string()).safeParse(JSON.parse(stripJsonFences(text)));
+    if (!parsed.success) throw new Error(`Unrecognized labels from LLM: ${text.slice(0, 60)}`);
+    const known = new Set(labels.map((l) => l.id));
+    return parsed.data.filter((id) => known.has(id));
   }
 
   private async triageWithJev(
@@ -300,16 +294,18 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
   ): Promise<TriageAnswers> {
     const senderEmail = extractAddress(email.from);
     let senderNotes = "";
-    let senderHistory: Array<{ subject: string; category: EmailCategory; setByUser: boolean }> = [];
+    let senderHistory: Array<{ subject: string; labels: string[]; setByUser: boolean }> = [];
     if (accountId) {
       const buildCtx = await getBuildAnalysisMemoryContext();
       senderNotes = buildCtx(senderEmail, accountId).trim();
-      const { getSenderCategoryHistory } = await import("../db");
-      senderHistory = getSenderCategoryHistory(senderEmail, accountId, email.id);
+      const { getSenderLabelHistory } = await import("../db");
+      senderHistory = getSenderLabelHistory(senderEmail, accountId, email.id);
     }
+    const nameOf = new Map(this.triage.labels.map((l) => [l.id, l.name]));
     const user = userEmail?.toLowerCase();
     return triageWithJev({
       settings,
+      labels: this.triage.labels,
       caller: "email-analyzer-jev",
       emailId: email.id,
       accountId,
@@ -326,13 +322,13 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
           body: this.formatEmailForAnalysis(email),
         },
         ...(senderNotes ? { user_preferences: senderNotes } : {}),
-        // Past categories of this sender; entries set_by_user are the user's
-        // own corrections and should weigh most.
+        // Labels on this sender's recent emails; entries set_by_user are the
+        // user's own corrections and should weigh most.
         ...(senderHistory.length
           ? {
               sender_history: senderHistory.map((h) => ({
                 subject: h.subject,
-                category: h.category,
+                labels: h.labels.flatMap((id) => nameOf.get(id) ?? []),
                 set_by_user: h.setByUser,
               })),
             }

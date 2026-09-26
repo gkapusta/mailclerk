@@ -16,7 +16,9 @@ import type {
   ScheduledMessageStats,
   SendMessageOptions,
   LocalDraft,
+  LabelDefinition,
 } from "../../shared/types";
+import { DEFAULT_LABELS, isRoutedToOther } from "../../shared/types";
 import { threadMatchesSplit as threadMatchesSplitShared } from "../utils/split-conditions";
 import type {
   AgentProviderConfig,
@@ -255,6 +257,8 @@ interface AppState {
 
   // Inbox splits state
   splits: InboxSplit[];
+  // Auto label definitions (Settings → Labels); drive Important vs Other
+  labelDefinitions: LabelDefinition[];
   currentSplitId: string | null;
 
   // Snippets state
@@ -436,6 +440,7 @@ interface AppState {
 
   // Inbox splits actions
   setSplits: (splits: InboxSplit[]) => void;
+  setLabelDefinitions: (labels: LabelDefinition[]) => void;
   setCurrentSplitId: (id: string | null) => void;
 
   // Snippets actions
@@ -643,7 +648,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Inbox splits state
   splits: [],
-  currentSplitId: "__priority__",
+  labelDefinitions: DEFAULT_LABELS,
+  currentSplitId: "__important__",
 
   // Snippets state
   snippets: [],
@@ -1034,12 +1040,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCurrentAccountId: (accountId) => {
     // Reset account-scoped and conditionally-rendered splits. Only preserve
     // virtual splits that are always visible regardless of account data.
-    // Default to __priority__ when resetting (matches main's convention).
-    const ALWAYS_VISIBLE_SPLITS = new Set(["__priority__", "__other__", "__sent__"]);
+    // Default to __important__ when resetting.
+    const ALWAYS_VISIBLE_SPLITS = new Set(["__important__", "__other__", "__sent__"]);
     const { currentSplitId } = get();
     const nextSplitId =
       currentSplitId !== null && !ALWAYS_VISIBLE_SPLITS.has(currentSplitId)
-        ? "__priority__"
+        ? "__important__"
         : currentSplitId;
     // Reset ALL per-thread selection state, not just selectedEmailId. Leaving
     // selectedThreadId / focusedThreadEmailId / selectedThreadIds pointing at
@@ -1247,6 +1253,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Inbox splits actions
   setSplits: (splits) => set({ splits }),
+  setLabelDefinitions: (labelDefinitions) => set({ labelDefinitions }),
   setCurrentSplitId: (id) => set({ currentSplitId: id }),
 
   // Snippets actions
@@ -2229,6 +2236,7 @@ export function useSplitFilteredThreads() {
   const recentlyUnsnoozedThreadIds = useAppStore((state) => state.recentlyUnsnoozedThreadIds);
   const unsnoozedReturnTimes = useAppStore((state) => state.unsnoozedReturnTimes);
   const sentEmails = useAppStore((state) => state.sentEmails);
+  const labelDefinitions = useAppStore((state) => state.labelDefinitions);
 
   return selectSplitFilteredThreads(
     baseResult,
@@ -2239,6 +2247,7 @@ export function useSplitFilteredThreads() {
     recentlyUnsnoozedThreadIds,
     unsnoozedReturnTimes,
     sentEmails,
+    labelDefinitions,
   );
 }
 
@@ -2252,6 +2261,7 @@ export const selectSplitFilteredThreads = memoizeLast(
     recentlyUnsnoozedThreadIds: AppState["recentlyUnsnoozedThreadIds"],
     unsnoozedReturnTimes: AppState["unsnoozedReturnTimes"],
     sentEmails: AppState["sentEmails"],
+    labelDefinitions: AppState["labelDefinitions"],
   ) => {
     // Filter splits for current account. In unified mode (null) we consider
     // every account's splits — threadMatchesSplit enforces the per-account
@@ -2344,53 +2354,32 @@ export const selectSplitFilteredThreads = memoizeLast(
       };
     }
 
-    // "Priority" tab: only emails with a priority (high/medium/low) — subset of inbox
-    if (currentSplitId === "__priority__") {
-      const needsReply = excludeExclusive(baseResult.needsReply);
-      const done = excludeExclusive(baseResult.done);
-      const threads = [...needsReply, ...done];
+    // "Important" / "Other" (Superhuman-style): a thread goes to Other when
+    // any of its labels has "Move to Other"; everything else — including
+    // unlabeled and not-yet-analyzed threads — stays in Important.
+    if (currentSplitId === "__important__" || currentSplitId === "__other__") {
+      const wantOther = currentSplitId === "__other__";
+      const inView = (t: EmailThread) =>
+        isRoutedToOther(t.analysis?.classification, labelDefinitions) === wantOther;
+      const filterView = (threads: EmailThread[]) => excludeExclusive(threads).filter(inView);
 
-      return {
-        threads,
-        needsReply,
-        done,
-        skipped: [],
-        skippedCount: 0,
-        unanalyzed: [],
-        snoozed: baseResult.snoozed,
-        snoozedCount: baseResult.snoozedCount,
-      };
-    }
-
-    // "Other" tab: everything in All minus Priority (needsReply + done)
-    if (currentSplitId === "__other__") {
-      const priorityThreadIds = new Set(
-        [...excludeExclusive(baseResult.needsReply), ...excludeExclusive(baseResult.done)].map(
-          (t) => t.threadId,
-        ),
-      );
-
-      let otherThreads = excludeExclusive(baseResult.chronologicalThreads).filter(
-        (t) => !priorityThreadIds.has(t.threadId),
-      );
-
+      let viewThreads = filterView(baseResult.chronologicalThreads);
       if (unsnoozedReturnTimes.size > 0) {
-        otherThreads = [...otherThreads].sort((a, b) => {
+        viewThreads = [...viewThreads].sort((a, b) => {
           const aTime = unsnoozedReturnTimes.get(a.threadId) ?? a.latestReceivedDate;
           const bTime = unsnoozedReturnTimes.get(b.threadId) ?? b.latestReceivedDate;
           return bTime - aTime;
         });
       }
 
-      const skipped = excludeExclusive(baseResult.skipped);
-      const unanalyzed = excludeExclusive(baseResult.unanalyzed);
+      const skipped = filterView(baseResult.skipped);
       return {
-        threads: otherThreads,
-        needsReply: [],
-        done: [],
+        threads: viewThreads,
+        needsReply: filterView(baseResult.needsReply),
+        done: filterView(baseResult.done),
         skipped,
         skippedCount: skipped.length,
-        unanalyzed,
+        unanalyzed: filterView(baseResult.unanalyzed),
         snoozed: baseResult.snoozed,
         snoozedCount: baseResult.snoozedCount,
       };

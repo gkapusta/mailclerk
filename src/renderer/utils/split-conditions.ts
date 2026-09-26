@@ -56,8 +56,8 @@ export function evaluateCondition(
         email.attachments?.some((a) => matchesPattern(a.filename, condition.value)) ?? false;
       break;
     }
-    case "category": {
-      matches = email.analysis?.classification?.category === condition.value;
+    case "auto_label": {
+      matches = email.analysis?.classification?.labels.includes(condition.value) ?? false;
       break;
     }
   }
@@ -79,7 +79,7 @@ export function emailMatchesSplit(email: DashboardEmail, split: InboxSplit): boo
 //
 // Emails with no accountId (legacy / partially-synced data — DashboardEmail.
 // accountId is optional) also fail this check, so they stay in the global
-// "All"/"Priority" inbox instead of being routed into some arbitrary account's
+// "All"/"Important" inbox instead of being routed into some arbitrary account's
 // exclusive split tab and disappearing from the main view.
 export function threadMatchesSplit(latestEmail: DashboardEmail, split: InboxSplit): boolean {
   if (!latestEmail.accountId || latestEmail.accountId !== split.accountId) {
@@ -117,8 +117,8 @@ function evaluateConditionForDraft(
     case "has_attachment":
       // Drafts don't track attachments in LocalDraft
       break;
-    case "category":
-      // Drafts aren't classified
+    case "auto_label":
+      // Drafts aren't labeled
       break;
   }
   return condition.negate ? !matches : matches;

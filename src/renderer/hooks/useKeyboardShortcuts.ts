@@ -299,9 +299,9 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         }
 
         if (e.key === "i") {
-          // g i → go to inbox (priority view)
+          // g i → go to inbox (Important view)
           e.preventDefault();
-          state.setCurrentSplitId("__priority__");
+          state.setCurrentSplitId("__important__");
           // Clear selection — threads ref is stale until next render,
           // so selecting from it would pick from the wrong list.
           setSelectedThreadId(null);
@@ -705,7 +705,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       // a separate view that hides the tab bar entirely.
       const ALL_SENTINEL = "__all__";
       const getOrderedSplitIds = (): string[] => {
-        const ids: string[] = ["__priority__", "__other__"];
+        const ids: string[] = ["__important__", "__other__"];
         // Custom splits sorted by order. In unified ("All Inboxes") mode
         // include EVERY account's custom splits — SplitTabs renders them all
         // so this keyboard cycle must match, or backtick/tilde would skip

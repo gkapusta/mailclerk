@@ -1,5 +1,4 @@
 import { EmailAnalyzer } from "./email-analyzer";
-import { jevSettingsFrom } from "./jev-classifier";
 import {
   getEmail,
   getEmailsByThread,
@@ -15,7 +14,7 @@ import {
   getConfig,
   getFeatureModelConfig,
   getBackgroundAgentProviderId,
-  getClassifierConfig,
+  getTriageOptions,
 } from "../ipc/settings.ipc";
 import { getExtensionHost } from "../extensions";
 import { agentCoordinator } from "../agents/agent-coordinator";
@@ -145,12 +144,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     if (!this.analyzer) {
       const config = getConfig();
       const { model, provider } = getFeatureModelConfig("analysis");
-      this.analyzer = new EmailAnalyzer(
-        model,
-        config.analysisPrompt,
-        provider,
-        jevSettingsFrom(getClassifierConfig()),
-      );
+      this.analyzer = new EmailAnalyzer(model, config.analysisPrompt, provider, getTriageOptions());
     }
     return this.analyzer;
   }
@@ -567,6 +561,12 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         await this.processAgentDraft(task.emailId);
         break;
     }
+  }
+
+  /** Re-run labeling for inbox emails whose labels were cleared (label set changed). */
+  requeueClassification(): void {
+    this.processedClassify.clear();
+    this.processAllPending().catch((err) => log.error({ err }, "[Prefetch] Relabel failed"));
   }
 
   private async processClassify(emailId: string): Promise<void> {

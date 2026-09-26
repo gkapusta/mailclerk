@@ -36,7 +36,12 @@ import {
   cancelPendingFlush,
 } from "./hooks/useSyncBuffer";
 import { confirmOptimisticReads } from "./optimistic-reads";
-import { LocalDraftSchema, DEFAULT_AGENT_RUNTIME } from "../shared/types";
+import {
+  LocalDraftSchema,
+  DEFAULT_AGENT_RUNTIME,
+  DEFAULT_LABELS,
+  type LabelDefinition,
+} from "../shared/types";
 import type {
   DashboardEmail,
   OutboxStats,
@@ -771,9 +776,11 @@ export default function App() {
           sendAndArchive?: boolean;
           keyboardBindings?: "superhuman" | "gmail";
           lastSelectedAccountId?: string | null;
+          labels?: LabelDefinition[];
         };
       }) => {
         if (result.success && result.data) {
+          useAppStore.getState().setLabelDefinitions(result.data.labels ?? DEFAULT_LABELS);
           if (result.data.inboxDensity) {
             setInboxDensity(result.data.inboxDensity);
           }

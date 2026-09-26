@@ -18,11 +18,15 @@ import {
   DEFAULT_MODEL_CONFIG,
   DEFAULT_FEATURE_PROVIDERS,
   DEFAULT_CLASSIFIER_CONFIG,
+  DEFAULT_LABELS,
+  type LabelDefinition,
   agentRuntimeForProvider,
   codexModelForTier,
   resolveModelId,
 } from "../../shared/types";
 import { migrateConfigToV4 } from "./config-migrations";
+import { jevSettingsFrom } from "../services/jev-classifier";
+import type { TriageOptions } from "../services/email-analyzer";
 import { resetAnalyzer } from "./analysis.ipc";
 import { setOpenRouterApiKey, getUsageStats, getCallHistory } from "../services/llm-service";
 import {
@@ -169,6 +173,16 @@ export function getClassifierConfig(): ClassifierConfig {
   return { ...DEFAULT_CLASSIFIER_CONFIG, ...getConfig().classifier };
 }
 
+/** The user's auto labels, or the defaults until they edit them. */
+export function getLabels(): LabelDefinition[] {
+  return getConfig().labels ?? DEFAULT_LABELS;
+}
+
+/** Everything EmailAnalyzer needs for triage: Jev (when configured) and the labels. */
+export function getTriageOptions(): TriageOptions {
+  return { jev: jevSettingsFrom(getClassifierConfig()), labels: getLabels() };
+}
+
 export function getSenderLookupConfig(): {
   provider: SenderLookupProvider;
   exaApiKey: string;
@@ -297,6 +311,7 @@ export function registerSettingsIpc(): void {
         "featureProviders" in config ||
         "featureModels" in config ||
         "classifier" in config ||
+        "labels" in config ||
         // Jev is enabled at analyzer construction only when a key exists
         "openrouterApiKey" in config
       ) {

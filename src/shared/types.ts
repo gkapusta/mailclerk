@@ -40,119 +40,110 @@ export const EmailSearchResultSchema = z.object({
 
 export type EmailSearchResult = z.infer<typeof EmailSearchResultSchema>;
 
-// Analysis result from Claude
-// Triage categories (app-only labels). The descriptions are the criteria Jev
-// and the fallback LLM classify against — Jev reads them literally, so they
-// state concrete conditions rather than vibes.
-export const EMAIL_CATEGORIES = [
-  {
-    id: "needs_reply",
-    label: "Needs Reply",
-    description: "Someone asks the user a question or expects the user to write back",
-  },
+// Auto labels (app-only, Superhuman-style). Each label is an independent
+// yes/no question to Jev; an email can carry several or none. The description
+// is the criterion Jev and the fallback LLM judge against — Jev reads it
+// literally, so it should state concrete conditions.
+export const LABEL_COLORS = [
+  "blue",
+  "amber",
+  "purple",
+  "gray",
+  "teal",
+  "green",
+  "indigo",
+  "rose",
+  "orange",
+  "cyan",
+] as const;
+export const LabelColorSchema = z.enum(LABEL_COLORS);
+export type LabelColor = z.infer<typeof LabelColorSchema>;
+
+export const LabelDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string(),
+  /** Emails with this label leave Important and land in Other. */
+  moveToOther: z.boolean(),
+  color: LabelColorSchema,
+});
+export type LabelDefinition = z.infer<typeof LabelDefinitionSchema>;
+
+// Ids match the earlier fixed categories so existing label tabs keep working.
+export const DEFAULT_LABELS: LabelDefinition[] = [
   {
     id: "action_required",
-    label: "Action Required",
+    name: "Action Required",
     description:
-      "The user must do a task outside replying: approve, sign, pay, review a document, send an invite",
+      "The user must do a task beyond replying: approve, sign, pay, review a document, send an invite",
+    moveToOther: false,
+    color: "amber",
   },
   {
     id: "waiting_on",
-    label: "Waiting On",
+    name: "Waiting On",
     description:
       "The user sent the latest message or asked for something, and is waiting for someone else",
+    moveToOther: false,
+    color: "purple",
   },
   {
     id: "fyi",
-    label: "FYI",
+    name: "FYI",
     description:
       "Informational only: announcements, status updates, automated notifications (CI, alerts, shipping, security, social), CC'd threads",
+    moveToOther: true,
+    color: "gray",
   },
   {
     id: "newsletter",
-    label: "Newsletter",
+    name: "Newsletter",
     description:
       "Bulk content or marketing sent to many recipients, usually with an unsubscribe link",
+    moveToOther: true,
+    color: "teal",
   },
   {
     id: "receipt",
-    label: "Receipt",
+    name: "Receipt",
     description: "Receipts, invoices, order confirmations, payment and subscription notices",
+    moveToOther: true,
+    color: "green",
   },
   {
     id: "calendar",
-    label: "Calendar",
+    name: "Calendar",
     description: "Calendar invitations, updates, cancellations and meeting-scheduling notices",
+    moveToOther: true,
+    color: "indigo",
   },
   {
     id: "cold_outreach",
-    label: "Cold Outreach",
+    name: "Cold Outreach",
     description:
       "Unsolicited sales, recruiting or partnership pitches from someone the user has no relationship with",
+    moveToOther: true,
+    color: "rose",
   },
-] as const;
-
-export const EmailCategorySchema = z.enum([
-  "needs_reply",
-  "action_required",
-  "waiting_on",
-  "fyi",
-  "newsletter",
-  "receipt",
-  "calendar",
-  "cold_outreach",
-]);
-export type EmailCategory = z.infer<typeof EmailCategorySchema>;
-
-export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = Object.fromEntries(
-  EMAIL_CATEGORIES.map((c) => [c.id, c.label]),
-) as Record<EmailCategory, string>;
-
-// Independent yes/no facts, asked alongside the category (an email can have several).
-export const EMAIL_TAGS = [
-  {
-    id: "has_deadline",
-    label: "Deadline",
-    question: "Does the message state a deadline or due date for the user?",
-  },
-  {
-    id: "asks_for_decision",
-    label: "Decision",
-    question: "Does the message ask the user to make a decision or give approval?",
-  },
-  {
-    id: "involves_money",
-    label: "Money",
-    question: "Is the message about a payment, invoice, price, budget or other money matter?",
-  },
-  {
-    id: "has_attachment_to_review",
-    label: "Review",
-    question: "Does the message ask the user to review an attached or linked document?",
-  },
-] as const;
-
-export const EmailTagSchema = z.enum([
-  "has_deadline",
-  "asks_for_decision",
-  "involves_money",
-  "has_attachment_to_review",
-]);
-export type EmailTag = z.infer<typeof EmailTagSchema>;
-
-export const URGENCY_LEVELS = ["Low", "Normal", "High", "Urgent"] as const;
+];
 
 export const ClassificationSchema = z.object({
-  category: EmailCategorySchema,
-  /** Jev's normalized confidence in the category (0–1); null when an LLM or the user decided. */
-  confidence: z.number().nullable(),
+  /** Ids of the labels that apply (may be empty). */
+  labels: z.array(z.string()),
+  /** Jev's p(yes) per label id; absent when an LLM or the user decided. */
   probabilities: z.record(z.string(), z.number()).optional(),
-  /** Index into URGENCY_LEVELS, probability-weighted (may fall between levels). */
-  urgency: z.number().nullable(),
-  tags: z.array(EmailTagSchema),
   decidedBy: z.enum(["jev", "llm", "user"]),
 });
 export type Classification = z.infer<typeof ClassificationSchema>;
+
+/** True when any applied label routes the email to Other. */
+export function isRoutedToOther(
+  classification: Classification | undefined,
+  labels: readonly LabelDefinition[],
+): boolean {
+  if (!classification || classification.labels.length === 0) return false;
+  return labels.some((l) => l.moveToOther && classification.labels.includes(l.id));
+}
 
 export const AnalysisResultSchema = z.object({
   needs_reply: z.boolean(),
@@ -515,9 +506,10 @@ export const ClassifierConfigSchema = z.object({
   jevModel: z.string().default(DEFAULT_JEV_MODEL),
   yesThreshold: z.number().min(0.5).max(1).default(0.85),
   noThreshold: z.number().min(0).max(0.5).default(0.15),
-  // Jev's category confidence below this sends its top candidates to the LLM.
-  // 0.6 ≈ a 65% top pick across 8 categories.
-  categoryConfidence: z.number().min(0).max(1).default(0.6),
+  // A label applies when Jev's calibrated p(yes) reaches this. Labels don't
+  // escalate: with several labels per email, an "unsure" band would send
+  // nearly every email to the LLM.
+  labelThreshold: z.number().min(0.05).max(0.95).default(0.5),
 });
 export type ClassifierConfig = z.infer<typeof ClassifierConfigSchema>;
 
@@ -575,6 +567,7 @@ export const ConfigSchema = z.object({
   // OpenRouter — subscription backends pick models by tier.
   featureModels: z.record(z.string(), z.string()).optional(),
   classifier: ClassifierConfigSchema.optional(),
+  labels: z.array(LabelDefinitionSchema).optional(),
   configVersion: z.number().optional(),
 });
 
@@ -873,9 +866,9 @@ export type Snippet = z.infer<typeof SnippetSchema>;
 // - "to": matches recipient email/name (supports wildcards)
 // - "subject": matches subject line (supports wildcards)
 // - "label": matches Gmail label ID exactly
-// - "category": matches the triage category id (e.g. "newsletter")
+// - "auto_label": matches an auto label id (e.g. "newsletter")
 export const SplitConditionSchema = z.object({
-  type: z.enum(["from", "to", "subject", "label", "has_attachment", "category"]),
+  type: z.enum(["from", "to", "subject", "label", "has_attachment", "auto_label"]),
   value: z.string(),
   negate: z.boolean().optional(),
 });

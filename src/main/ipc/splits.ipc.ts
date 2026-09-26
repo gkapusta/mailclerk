@@ -23,7 +23,20 @@ function getStore(): Store<SplitsStore> {
 }
 
 function getSplits(): InboxSplit[] {
-  return getStore().get("splits");
+  const stored = getStore().get("splits");
+  // Condition type "category" became "auto_label" when categories turned into
+  // auto labels (same ids). Rewrite once so validation accepts stored splits.
+  let migrated = false;
+  const splits = stored.map((split) => ({
+    ...split,
+    conditions: split.conditions.map((c) => {
+      if ((c.type as string) !== "category") return c;
+      migrated = true;
+      return { ...c, type: "auto_label" as const };
+    }),
+  }));
+  if (migrated) saveSplits(splits);
+  return splits;
 }
 
 function saveSplits(splits: InboxSplit[]): void {

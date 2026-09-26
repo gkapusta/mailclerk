@@ -1,11 +1,6 @@
 import { useState, useEffect } from "react";
 import { useAppStore } from "../store";
-import {
-  EMAIL_CATEGORIES,
-  SplitConditionSchema,
-  type InboxSplit,
-  type SplitCondition,
-} from "../../shared/types";
+import { SplitConditionSchema, type InboxSplit, type SplitCondition } from "../../shared/types";
 
 const CONDITION_TYPES = [
   { value: "from", label: "From", placeholder: "e.g., *@company.com or john@" },
@@ -13,7 +8,7 @@ const CONDITION_TYPES = [
   { value: "subject", label: "Subject", placeholder: "e.g., *urgent* or [JIRA]*" },
   { value: "label", label: "Label", placeholder: "e.g., STARRED, IMPORTANT" },
   { value: "has_attachment", label: "Attachment", placeholder: "e.g., *.ics, *.pdf" },
-  { value: "category", label: "Category", placeholder: "" },
+  { value: "auto_label", label: "Auto label", placeholder: "" },
 ] as const;
 
 interface ConditionEditorProps {
@@ -23,6 +18,7 @@ interface ConditionEditorProps {
 }
 
 function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps) {
+  const labelDefinitions = useAppStore((s) => s.labelDefinitions);
   const typeInfo = CONDITION_TYPES.find((t) => t.value === condition.type) || CONDITION_TYPES[0];
 
   return (
@@ -32,11 +28,11 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
         onChange={(e) => {
           const type = SplitConditionSchema.shape.type.safeParse(e.target.value);
           if (!type.success) return;
-          // A free-text value is meaningless as a category id (and vice versa).
+          // A free-text value is meaningless as a label id (and vice versa).
           const value =
-            type.data === "category"
-              ? EMAIL_CATEGORIES[0].id
-              : condition.type === "category"
+            type.data === "auto_label"
+              ? (labelDefinitions[0]?.id ?? "")
+              : condition.type === "auto_label"
                 ? ""
                 : condition.value;
           onChange({ ...condition, type: type.data, value });
@@ -61,16 +57,16 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
         NOT
       </label>
 
-      {condition.type === "category" ? (
+      {condition.type === "auto_label" ? (
         <select
           value={condition.value}
           onChange={(e) => onChange({ ...condition, value: e.target.value })}
-          aria-label="Category"
+          aria-label="Auto label"
           className="flex-1 text-sm border rounded px-2 py-1 dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600"
         >
-          {EMAIL_CATEGORIES.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
+          {labelDefinitions.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
             </option>
           ))}
         </select>
@@ -309,28 +305,29 @@ export function SplitConfigEditor() {
     }
   };
 
-  // One tab per triage category that doesn't have one yet. Non-exclusive, so
+  // One tab per auto label that doesn't have one yet. Non-exclusive, so
   // emails stay visible in the main inbox too.
-  const missingCategories = EMAIL_CATEGORIES.filter(
+  const labelDefinitions = useAppStore((s) => s.labelDefinitions);
+  const missingLabels = labelDefinitions.filter(
     (c) =>
       !splits.some(
         (s) =>
           s.conditions.length === 1 &&
-          s.conditions[0].type === "category" &&
+          s.conditions[0].type === "auto_label" &&
           s.conditions[0].value === c.id,
       ),
   );
-  const handleAddCategoryTabs = async () => {
-    if (!currentAccountId || missingCategories.length === 0) return;
+  const handleAddLabelTabs = async () => {
+    if (!currentAccountId || missingLabels.length === 0) return;
     setIsSaving(true);
     try {
       const created: InboxSplit[] = [];
       let order = splits.reduce((max, s) => Math.max(max, s.order), -1) + 1;
-      for (const category of missingCategories) {
+      for (const label of missingLabels) {
         const result = await window.api.splits.create({
           accountId: currentAccountId,
-          name: category.label,
-          conditions: [{ type: "category", value: category.id }],
+          name: label.name,
+          conditions: [{ type: "auto_label", value: label.id }],
           conditionLogic: "and",
           order: order++,
           exclusive: false,
@@ -428,13 +425,13 @@ export function SplitConfigEditor() {
         </div>
         {!isCreating && !editingSplit && (
           <div className="flex items-center gap-2">
-            {missingCategories.length > 0 && (
+            {missingLabels.length > 0 && (
               <button
-                onClick={handleAddCategoryTabs}
+                onClick={handleAddLabelTabs}
                 disabled={isSaving}
                 className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
               >
-                Add category tabs
+                Add label tabs
               </button>
             )}
             <button
