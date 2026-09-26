@@ -642,6 +642,17 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
             Splits
           </button>
           <button
+            onClick={() => setActiveTab("labels")}
+            data-active={activeTab === "labels" ? "true" : undefined}
+            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+              activeTab === "labels"
+                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
+                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+            }`}
+          >
+            Labels
+          </button>
+          <button
             onClick={() => setActiveTab("snippets")}
             data-active={activeTab === "snippets" ? "true" : undefined}
             className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
@@ -744,6 +755,17 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
             }`}
           >
             Extensions
+          </button>
+          <button
+            onClick={() => setActiveTab("usage")}
+            data-active={activeTab === "usage" ? "true" : undefined}
+            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+              activeTab === "usage"
+                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
+                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+            }`}
+          >
+            AI Usage
           </button>
         </div>
       </div>
@@ -1001,9 +1023,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
               </div>
 
               {generalConfig && generalConfigFresh && <AiSettingsSection config={generalConfig} />}
-              {generalConfig && generalConfigFresh && <LabelsSettings config={generalConfig} />}
-
-              <UsageCostSection />
 
               {/* Sender Lookup Toggle */}
               <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
@@ -2673,6 +2692,22 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
         )}
 
         {activeTab === "extensions" && <ExtensionsTab />}
+
+        {activeTab === "labels" && (
+          <div className="max-w-3xl mx-auto">
+            {generalConfig && generalConfigFresh ? (
+              <LabelsSettings config={generalConfig} />
+            ) : (
+              <p className="text-sm text-gray-500 dark:text-gray-400">Loading labels…</p>
+            )}
+          </div>
+        )}
+
+        {activeTab === "usage" && (
+          <div className="max-w-3xl mx-auto">
+            <UsageCostSection />
+          </div>
+        )}
       </div>
     </div>
   );

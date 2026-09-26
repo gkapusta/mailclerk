@@ -43,7 +43,9 @@ export type SettingsTab =
   | "queue"
   | "agents"
   | "extensions"
-  | "snippets";
+  | "snippets"
+  | "labels"
+  | "usage";
 
 // Draft content for undo-send restoration or local draft editing
 export type RestoredDraft = {
