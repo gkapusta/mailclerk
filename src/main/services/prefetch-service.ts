@@ -1,16 +1,11 @@
 import { EmailAnalyzer } from "./email-analyzer";
 import { jevSettingsFrom } from "./jev-classifier";
-import { ArchiveReadyAnalyzer } from "./archive-ready-analyzer";
 import {
   getEmail,
   getEmailsByThread,
-  getFirstEmailIdForThread,
-  isThreadFullyAnalyzed,
   getInboxEmails,
   saveAnalysis,
   setClassification,
-  saveArchiveReady,
-  getAnalyzedArchiveThreadIds,
   getAccounts,
   updateDraftAgentTaskId,
   loadCompletedAgentDraftEmailIds,
@@ -42,26 +37,11 @@ async function getNotifyFn(): Promise<(emailId: string) => void> {
   return notifyEmailAnalyzed;
 }
 
-let notifyArchiveReady:
-  | ((threadId: string, accountId: string, isReady: boolean, reason: string) => void)
-  | null = null;
-async function getNotifyArchiveReadyFn(): Promise<
-  (threadId: string, accountId: string, isReady: boolean, reason: string) => void
-> {
-  if (!notifyArchiveReady) {
-    const { notifyArchiveReady: notify } = await import("../ipc/prefetch.ipc");
-    notifyArchiveReady = notify;
-  }
-  return notifyArchiveReady;
-}
-
 type PrefetchStatus = "idle" | "running" | "error";
 
 interface PrefetchTask {
   emailId: string;
-  type: "analysis" | "classify" | "sender-profile" | "agent-draft" | "archive-ready";
-  threadId?: string; // Used for archive-ready tasks
-  accountId?: string; // Used for archive-ready deduplication
+  type: "analysis" | "classify" | "sender-profile" | "agent-draft";
   priority: number; // Lower = higher priority
 }
 
@@ -106,7 +86,6 @@ class PrefetchService {
   private status: PrefetchStatus = "idle";
   private currentTask?: PrefetchTask;
   private analyzer: EmailAnalyzer | null = null;
-  private archiveReadyAnalyzer: ArchiveReadyAnalyzer | null = null;
 
   // Track what's been processed to avoid duplicate work
   private processedAnalysis = new Set<string>();
@@ -115,7 +94,6 @@ class PrefetchService {
   private processedDrafts = new Set<string>();
   private seededFromDb = false;
   private processedExtensionEnrichments = new Set<string>();
-  private processedArchiveReady = new Set<string>();
 
   // Track pending sender lookups to deduplicate (senderEmail -> [emailIds])
   private pendingSenderLookups = new Map<string, string[]>();
@@ -142,7 +120,6 @@ class PrefetchService {
     senderProfile: 0,
     draft: 0,
     extensionEnrichment: 0,
-    archiveReady: 0,
   };
   private progressListeners: Array<(progress: PrefetchProgress) => void> = [];
 
@@ -176,20 +153,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       );
     }
     return this.analyzer;
-  }
-
-  private getArchiveReadyAnalyzer(): ArchiveReadyAnalyzer {
-    if (!this.archiveReadyAnalyzer) {
-      const config = getConfig();
-      const { model, provider } = getFeatureModelConfig("archiveReady");
-      this.archiveReadyAnalyzer = new ArchiveReadyAnalyzer(
-        model,
-        config.archiveReadyPrompt,
-        provider,
-        jevSettingsFrom(getClassifierConfig()),
-      );
-    }
-    return this.archiveReadyAnalyzer;
   }
 
   /**
@@ -435,106 +398,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       );
       this.processQueue();
     }
-
-    // Queue archive-ready analysis for fully-analyzed threads
-    this.queueArchiveReadyTasks(inboxEmails);
-  }
-
-  /**
-   * Queue archive-ready analysis for inbox threads that are fully analyzed.
-   * Runs at low priority so it happens after analysis, sender profiles, and drafts.
-   */
-  private queueArchiveReadyTasks(inboxEmails: DashboardEmail[]): void {
-    // Group by thread
-    const threadMap = new Map<string, DashboardEmail[]>();
-    for (const email of inboxEmails) {
-      const existing = threadMap.get(email.threadId) || [];
-      existing.push(email);
-      threadMap.set(email.threadId, existing);
-    }
-
-    // Find threads already analyzed for archive-readiness, keyed by (accountId, threadId)
-    // to avoid cross-account collisions
-    const accountIds = new Set(inboxEmails.map((e) => e.accountId).filter(Boolean));
-    const alreadyAnalyzed = new Set<string>();
-    for (const accountId of accountIds) {
-      if (accountId) {
-        for (const threadId of getAnalyzedArchiveThreadIds(accountId)) {
-          alreadyAnalyzed.add(`${accountId}:${threadId}`);
-        }
-      }
-    }
-
-    let queued = 0;
-    for (const [threadId, emails] of threadMap) {
-      // Skip if already analyzed for archive-readiness or in this session
-      const accountId = emails[0]?.accountId || "";
-      if (
-        alreadyAnalyzed.has(`${accountId}:${threadId}`) ||
-        this.processedArchiveReady.has(`${accountId}:${threadId}`)
-      )
-        continue;
-
-      // Skip if any received email in thread is unanalyzed
-      // Sent emails don't need reply analysis, so exclude them from this check
-      const allAnalyzed = emails.every((e) => e.analysis || e.labelIds?.includes("SENT"));
-      if (!allAnalyzed) continue;
-
-      this.queue.push({
-        emailId: emails[0].id,
-        threadId,
-        accountId,
-        type: "archive-ready",
-        priority: 90, // Run after everything else
-      });
-      queued++;
-    }
-
-    if (queued > 0) {
-      log.info(`[Prefetch] Queueing ${queued} threads for archive-ready analysis`);
-      this.processQueue();
-    }
-  }
-
-  /**
-   * Re-queue threads for archive-ready analysis when new sent emails arrive.
-   * Clears prior results so the thread gets a fresh evaluation that includes
-   * the user's reply.
-   */
-  requeueArchiveReadyForThreads(threadIds: string[], accountId?: string): void {
-    let queued = 0;
-    for (const threadId of threadIds) {
-      // Clear from processed set so it gets re-analyzed
-      if (accountId) {
-        this.processedArchiveReady.delete(`${accountId}:${threadId}`);
-      }
-
-      // Lightweight lookup — only need a single email ID for the task, not full thread
-      const firstEmailId = getFirstEmailIdForThread(threadId, accountId);
-      if (!firstEmailId) continue;
-
-      // Skip if already in queue for this account
-      const alreadyQueued = this.queue.some(
-        (t) => t.type === "archive-ready" && t.threadId === threadId && t.accountId === accountId,
-      );
-      if (alreadyQueued) continue;
-
-      this.queue.push({
-        emailId: firstEmailId,
-        threadId,
-        accountId,
-        type: "archive-ready",
-        priority: 90,
-      });
-      queued++;
-    }
-
-    if (queued > 0) {
-      log.info(
-        `[Prefetch] Re-queueing ${queued} threads for archive-ready re-analysis (sent emails synced)`,
-      );
-      this.processQueue();
-    }
   }
 
   private async processQueue(): Promise<void> {
@@ -565,7 +428,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     const CONCURRENCY: Record<PrefetchTask["type"], number> = {
       analysis: 10,
       classify: 10,
-      "archive-ready": 10,
       // Sender-profile tasks make Claude API calls then do synchronous DB
       // reads/writes on resolution. With 10 concurrent tasks resolving near-
       // simultaneously, the sync DB bursts pile up and block the main thread
@@ -703,9 +565,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         break;
       case "agent-draft":
         await this.processAgentDraft(task.emailId);
-        break;
-      case "archive-ready":
-        await this.processArchiveReady(task.threadId || task.emailId, task.emailId);
         break;
     }
   }
@@ -862,23 +721,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
             priority: 5,
           });
           this.processedDraftThreads.add(email.threadId);
-        }
-      }
-
-      // Check if the entire thread is now fully analyzed -> queue archive-ready
-      // Sent emails don't need reply analysis, so exclude them from this check
-      // Uses lightweight SQL check instead of loading full thread to avoid BFS overhead.
-      const archiveReadyKey = `${email.accountId}:${email.threadId}`;
-      if (!this.processedArchiveReady.has(archiveReadyKey)) {
-        const allAnalyzed = isThreadFullyAnalyzed(email.threadId, email.accountId);
-        if (allAnalyzed) {
-          this.queue.push({
-            emailId,
-            threadId: email.threadId,
-            accountId: email.accountId,
-            type: "archive-ready",
-            priority: 90,
-          });
         }
       }
     } catch (error) {
@@ -1183,53 +1025,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     }
   }
 
-  private async processArchiveReady(threadId: string, emailId: string): Promise<void> {
-    // Derive accountId from the queued email rather than the first thread result
-    const sourceEmail = getEmail(emailId);
-    const accountId = sourceEmail?.accountId;
-    const compositeKey = `${accountId}:${threadId}`;
-
-    if (this.processedArchiveReady.has(compositeKey)) return;
-
-    if (!accountId) {
-      this.processedArchiveReady.add(compositeKey);
-      return;
-    }
-
-    const threadEmails = getEmailsByThread(threadId, accountId);
-    if (threadEmails.length === 0) {
-      this.processedArchiveReady.add(compositeKey);
-      return;
-    }
-
-    log.info(`[Prefetch] Analyzing archive-readiness for thread ${threadId}`);
-
-    try {
-      const archiveAnalyzer = this.getArchiveReadyAnalyzer();
-
-      // Get user email for context
-      const accounts = getAccounts();
-      const account = accounts.find((a) => a.id === accountId);
-      const userEmail = account?.email;
-
-      const result = await archiveAnalyzer.analyzeThread(threadEmails, userEmail);
-      saveArchiveReady(threadId, accountId, result.archive_ready, result.reason);
-
-      this.processedArchiveReady.add(compositeKey);
-      this.processedCounts.archiveReady++;
-
-      log.info(
-        `[Prefetch] Thread ${threadId}: archive_ready=${result.archive_ready}, reason=${result.reason}`,
-      );
-
-      // Notify renderer of new archive-ready result
-      const notify = await getNotifyArchiveReadyFn();
-      notify(threadId, accountId, result.archive_ready, result.reason);
-    } catch (error) {
-      log.error({ err: error }, `[Prefetch] Failed archive-ready analysis for thread ${threadId}`);
-    }
-  }
-
   private extractSenderEmail(from: string): string {
     const match = from.match(/<([^>]+)>/);
     return (match ? match[1] : from).toLowerCase();
@@ -1341,7 +1136,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
    */
   reset(): void {
     this.analyzer = null;
-    this.archiveReadyAnalyzer = null;
     // Don't reset processed sets - those track what's been done this session
   }
 
@@ -1517,7 +1311,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     this.processedDrafts.clear();
     this.processedDraftThreads.clear();
     this.processedExtensionEnrichments.clear();
-    this.processedArchiveReady.clear();
     this.pendingSenderLookups.clear();
     this.agentDraftBacklog = [];
     this.agentDraftItems.clear();
@@ -1531,7 +1324,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       senderProfile: 0,
       draft: 0,
       extensionEnrichment: 0,
-      archiveReady: 0,
     };
     this.emitProgress();
   }

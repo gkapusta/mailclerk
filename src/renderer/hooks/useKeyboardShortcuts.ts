@@ -15,9 +15,6 @@ declare global {
         setStarred: (emailId: string, accountId: string, starred: boolean) => Promise<unknown>;
         setRead: (emailId: string, accountId: string, read: boolean) => Promise<unknown>;
       };
-      archiveReady: {
-        archiveThread: (threadId: string, accountId: string) => Promise<unknown>;
-      };
       compose: {
         deleteLocalDraft: (draftId: string) => Promise<unknown>;
       };
@@ -388,10 +385,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
 
         const isSnoozedView = currentSplitId === "__snoozed__";
         const isSentView = currentSplitId === "__sent__";
-        if (
-          isDraftsView ||
-          (accountDrafts.length > 0 && currentSplitId !== "__archive-ready__" && !isSentView)
-        ) {
+        if (isDraftsView || (accountDrafts.length > 0 && !isSentView)) {
           let draftsForNav: typeof accountDrafts;
           if (isSnoozedView) {
             draftsForNav = accountDrafts.filter(
@@ -497,8 +491,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         const threadAccountId = threadEmails[0]?.accountId ?? currentAccountId;
         if (!threadAccountId) return;
 
-        const isArchiveReady = currentSplitId === "__archive-ready__";
-
         // Atomically remove + advance in one render to prevent flicker
         if (activeSearchQuery) {
           const searchThreadsList = getSearchThreads();
@@ -540,7 +532,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           }
         }
 
-        // Queue with undo support (works for both normal and archive-ready views)
+        // Queue with undo support
         addUndoAction({
           id: `archive-${selectedThreadId}-${Date.now()}`,
           type: "archive",
@@ -549,8 +541,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           emails: [...threadEmails],
           scheduledAt: Date.now(),
           delayMs: 5000,
-          // If archive-ready view, include thread ID so it gets cleaned up on execute
-          archiveReadyThreadIds: isArchiveReady ? [selectedThreadId] : undefined,
         });
         // Tracks intent — user may still undo within 5 s
       };
@@ -715,7 +705,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       // a separate view that hides the tab bar entirely.
       const ALL_SENTINEL = "__all__";
       const getOrderedSplitIds = (): string[] => {
-        const ids: string[] = ["__priority__", "__other__", "__archive-ready__"];
+        const ids: string[] = ["__priority__", "__other__"];
         // Custom splits sorted by order. In unified ("All Inboxes") mode
         // include EVERY account's custom splits — SplitTabs renders them all
         // so this keyboard cycle must match, or backtick/tilde would skip

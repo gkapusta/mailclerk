@@ -28,11 +28,6 @@ const FEATURES: { key: Feature; label: string; description: string }[] = [
     label: "Email Analysis",
     description: "Triage fallback when Jev is unsure or off",
   },
-  {
-    key: "archiveReady",
-    label: "Archive-Ready Analysis",
-    description: "Done-conversation fallback when Jev is unsure or off",
-  },
   { key: "drafts", label: "Draft Generation", description: "Writing reply drafts" },
   { key: "refinement", label: "Draft Refinement", description: "Improving drafts from feedback" },
   { key: "calendaring", label: "Scheduling Detection", description: "Calendar-related emails" },
@@ -255,9 +250,9 @@ export function AiSettingsSection({ config }: { config: Config }) {
         <div className="mb-3">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100">Triage Classifier</h3>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Jev (TypeSafe, via OpenRouter) answers “needs a reply?” and “conversation done?” in ~100
-            ms with a calibrated probability. Answers between the two thresholds go to the Email
-            Analysis / Archive-Ready model below.
+            Jev (TypeSafe, via OpenRouter) answers “needs a reply?” and the category in one ~100 ms
+            call with calibrated probabilities. Uncertain answers go to the Email Analysis model
+            below.
           </p>
         </div>
         <div className="space-y-3">

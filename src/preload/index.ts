@@ -240,7 +240,6 @@ const api = {
     setPrompts: (prompts: {
       analysisPrompt?: string;
       draftPrompt?: string;
-      archiveReadyPrompt?: string;
       stylePrompt?: string;
       agentDrafterPrompt?: string;
     }): Promise<unknown> => ipcRenderer.invoke("settings:set-prompts", prompts),
@@ -673,58 +672,6 @@ const api = {
       ipcRenderer.invoke("extensions:get-provider-settings", { providerId, settingIds }),
     removeEnrichmentListeners: (): void => {
       ipcRenderer.removeAllListeners("extensions:enrichment-ready");
-    },
-  },
-
-  // Archive-ready operations
-  archiveReady: {
-    getThreads: (accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:get-threads", { accountId }),
-    analyzeThread: (threadId: string, accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:analyze-thread", { threadId, accountId }),
-    scan: (accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:scan", { accountId }),
-    dismiss: (threadId: string, accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:dismiss", { threadId, accountId }),
-    archiveThread: (threadId: string, accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:archive-thread", { threadId, accountId }),
-    archiveAll: (accountId: string): Promise<unknown> =>
-      ipcRenderer.invoke("archive-ready:archive-all", { accountId }),
-    onProgress: (
-      callback: (progress: {
-        analyzed: number;
-        total: number;
-        current: string | null;
-        done?: boolean;
-      }) => void,
-    ): void => {
-      ipcRenderer.on(
-        "archive-ready:progress",
-        (
-          _: Electron.IpcRendererEvent,
-          progress: { analyzed: number; total: number; current: string | null; done?: boolean },
-        ) => callback(progress),
-      );
-    },
-    onResult: (
-      callback: (data: {
-        threadId: string;
-        accountId: string;
-        isReady: boolean;
-        reason: string;
-      }) => void,
-    ): void => {
-      ipcRenderer.on(
-        "archive-ready:result",
-        (
-          _: Electron.IpcRendererEvent,
-          data: { threadId: string; accountId: string; isReady: boolean; reason: string },
-        ) => callback(data),
-      );
-    },
-    removeAllListeners: (): void => {
-      ipcRenderer.removeAllListeners("archive-ready:progress");
-      ipcRenderer.removeAllListeners("archive-ready:result");
     },
   },
 

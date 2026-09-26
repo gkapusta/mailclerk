@@ -293,27 +293,6 @@ export const NEEDS_REPLY_QUESTION: NoulQuestion = {
   },
 };
 
-export const ARCHIVE_READY_QUESTION: NoulQuestion = {
-  type: "noul",
-  instructions:
-    "Is the conversation in `thread` finished, with nothing left for the user (the person at `user_email`) to answer, do, or wait for?",
-  criteria: {
-    true: [
-      "The user sent the last message and did not ask anything or wait on anyone",
-      "The last message is a thanks, acknowledgment, or confirmation",
-      "A notification, newsletter, or automated email with no action needed",
-      "A meeting or event was confirmed and nothing else is being coordinated",
-      "An FYI or announcement",
-    ],
-    false: [
-      "Someone asked the user a question that has not been answered",
-      "There is a pending task or deadline for the user",
-      "The user is waiting for a response they need",
-      "An ongoing back-and-forth or a pending decision",
-    ],
-  },
-};
-
 /**
  * Attach a user-customized prompt as extra rules. Jev reads instructions
  * literally, so the custom text goes in its own named field rather than being

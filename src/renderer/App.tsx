@@ -1039,15 +1039,9 @@ export default function App() {
     // Listen for prompt changes — clear stale analysis/draft data from UI.
     // Batched via buffer to avoid N individual re-renders.
     window.api.settings.onPromptsChanged((data: unknown) => {
-      const {
-        analysisChanged,
-        draftChanged,
-        archiveReadyChanged: _archiveReadyChanged,
-        agentDrafterChanged,
-      } = data as {
+      const { analysisChanged, draftChanged, agentDrafterChanged } = data as {
         analysisChanged: boolean;
         draftChanged: boolean;
-        archiveReadyChanged: boolean;
         agentDrafterChanged: boolean;
       };
       const emails = useAppStore.getState().emails;

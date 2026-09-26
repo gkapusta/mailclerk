@@ -4,7 +4,6 @@ import DOMPurify from "dompurify";
 import {
   DEFAULT_ANALYSIS_PROMPT,
   DEFAULT_DRAFT_PROMPT,
-  DEFAULT_ARCHIVE_READY_PROMPT,
   DEFAULT_STYLE_PROMPT,
   DEFAULT_AGENT_DRAFTER_PROMPT,
   type EAConfig,
@@ -56,7 +55,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [analysisPrompt, setAnalysisPrompt] = useState("");
   const [draftPrompt, setDraftPrompt] = useState("");
-  const [archiveReadyPrompt, setArchiveReadyPrompt] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [saveResult, setSaveResult] = useState<string | null>(null);
   const [stylePrompt, setStylePrompt] = useState("");
@@ -174,7 +172,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
     if (prompts) {
       setAnalysisPrompt(prompts.analysisPrompt);
       setDraftPrompt(prompts.draftPrompt);
-      setArchiveReadyPrompt(prompts.archiveReadyPrompt || DEFAULT_ARCHIVE_READY_PROMPT);
       setStylePrompt(prompts.stylePrompt || DEFAULT_STYLE_PROMPT);
       setAgentDrafterPrompt(prompts.agentDrafterPrompt || DEFAULT_AGENT_DRAFTER_PROMPT);
     }
@@ -329,27 +326,23 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
       const result = (await window.api.settings.setPrompts({
         analysisPrompt: analysisPrompt || undefined,
         draftPrompt: draftPrompt || undefined,
-        archiveReadyPrompt: archiveReadyPrompt || undefined,
         agentDrafterPrompt: agentDrafterPrompt || undefined,
       })) as {
         success: boolean;
         data?: {
           analysisChanged: boolean;
           draftChanged: boolean;
-          archiveReadyChanged: boolean;
           agentDrafterChanged: boolean;
         };
       };
       queryClient.invalidateQueries({ queryKey: ["prompts"] });
 
       if (result.success && result.data) {
-        const { analysisChanged, draftChanged, archiveReadyChanged, agentDrafterChanged } =
-          result.data;
-        if (analysisChanged || draftChanged || archiveReadyChanged || agentDrafterChanged) {
+        const { analysisChanged, draftChanged, agentDrafterChanged } = result.data;
+        if (analysisChanged || draftChanged || agentDrafterChanged) {
           const parts: string[] = [];
           if (analysisChanged) parts.push("analysis");
           if (draftChanged || agentDrafterChanged) parts.push("drafts");
-          if (archiveReadyChanged) parts.push("archive-ready");
           setSaveResult(`Saved. Re-processing ${parts.join(", ")}...`);
         } else {
           setSaveResult("Saved.");
@@ -370,10 +363,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
 
   const handleResetDraft = () => {
     setDraftPrompt(DEFAULT_DRAFT_PROMPT);
-  };
-
-  const handleResetArchiveReady = () => {
-    setArchiveReadyPrompt(DEFAULT_ARCHIVE_READY_PROMPT);
   };
 
   const handleResetAgentDrafter = () => {
@@ -1667,32 +1656,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                     value={draftPrompt}
                     onChange={(e) => setDraftPrompt(e.target.value)}
                     rows={8}
-                    className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                  />
-                </div>
-
-                {/* Archive Ready Prompt */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      Archive Ready Prompt
-                    </label>
-                    <button
-                      onClick={handleResetArchiveReady}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
-                    >
-                      Reset to Default
-                    </button>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Each thread is classified as READY or NOT READY to archive. Customize the rules
-                    below to control what gets surfaced for archiving. The required output format is
-                    handled automatically.
-                  </p>
-                  <textarea
-                    value={archiveReadyPrompt}
-                    onChange={(e) => setArchiveReadyPrompt(e.target.value)}
-                    rows={12}
                     className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
                   />
                 </div>

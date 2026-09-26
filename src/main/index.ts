@@ -31,7 +31,6 @@ import { registerOutboxIpc, registerNetworkIpc } from "./ipc/outbox.ipc";
 import { registerMemoryIpc } from "./ipc/memory.ipc";
 import { registerSplitsIpc } from "./ipc/splits.ipc";
 import { registerSnippetsIpc } from "./ipc/snippets.ipc";
-import { registerArchiveReadyIpc } from "./ipc/archive-ready.ipc";
 import { registerSnoozeIpc } from "./ipc/snooze.ipc";
 import { registerScheduledSendIpc } from "./ipc/scheduled-send.ipc";
 import { registerCalendarIpc } from "./ipc/calendar.ipc";
@@ -517,7 +516,6 @@ app.whenReady().then(async () => {
   registerMemoryIpc();
   registerSplitsIpc();
   registerSnippetsIpc();
-  registerArchiveReadyIpc();
   registerSnoozeIpc();
   registerScheduledSendIpc();
   registerCalendarIpc();

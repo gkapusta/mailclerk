@@ -260,17 +260,6 @@ CREATE TABLE IF NOT EXISTS calendar_sync_state (
   PRIMARY KEY (account_id, calendar_id)
 );
 
--- Archive-ready analysis results (per thread)
-CREATE TABLE IF NOT EXISTS archive_ready (
-  thread_id TEXT NOT NULL,
-  account_id TEXT NOT NULL,
-  is_ready INTEGER NOT NULL,
-  reason TEXT NOT NULL,
-  analyzed_at INTEGER NOT NULL,
-  dismissed INTEGER DEFAULT 0,
-  PRIMARY KEY (thread_id, account_id)
-);
-
 -- Agent audit log (tracks all agent tool calls with redacted payloads)
 CREATE TABLE IF NOT EXISTS agent_audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -380,8 +369,6 @@ CREATE INDEX IF NOT EXISTS idx_snoozed_emails_thread ON snoozed_emails(thread_id
 CREATE INDEX IF NOT EXISTS idx_snoozed_emails_until ON snoozed_emails(snooze_until);
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status);
 CREATE INDEX IF NOT EXISTS idx_outbox_account ON outbox(account_id);
-CREATE INDEX IF NOT EXISTS idx_archive_ready_account ON archive_ready(account_id);
-CREATE INDEX IF NOT EXISTS idx_archive_ready_ready ON archive_ready(is_ready, dismissed);
 CREATE INDEX IF NOT EXISTS idx_scheduled_status ON scheduled_messages(status);
 CREATE INDEX IF NOT EXISTS idx_scheduled_account ON scheduled_messages(account_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_at ON scheduled_messages(scheduled_at);

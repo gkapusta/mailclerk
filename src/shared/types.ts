@@ -277,45 +277,6 @@ Steps:
 
 Pass relevant research findings to generateDraft in the instructions parameter — for example, who the sender is, their role, and any important history. Keep research proportional to the email's complexity: a simple question doesn't need extensive background research.`;
 
-// The user-editable archive-ready prompt contains only the behavioral rules.
-// The JSON output format is appended automatically by ArchiveReadyAnalyzer.
-export const DEFAULT_ARCHIVE_READY_PROMPT = `Analyze this email thread and determine if the conversation is "done" and ready to be archived.
-
-A conversation is READY TO ARCHIVE when:
-- The user was the last to reply and didn't ask a question or request further action
-- Someone sent a "thanks", acknowledgment, or confirmation (conversation naturally concluded)
-- It's a notification, newsletter, or automated email with no action needed
-- A meeting/event was confirmed and no further coordination is needed
-- An FYI or announcement that's been read
-- The thread contains only the user's sent reply with no pending response expected
-- All action items have been addressed or delegated
-
-A conversation is NOT ready to archive when:
-- Someone asked the user a direct question that hasn't been answered
-- There's a pending action item or deadline the user hasn't addressed
-- The user is waiting for a response they need
-- There's an ongoing back-and-forth that hasn't concluded
-- A decision is still pending
-
-Be conservative - if unsure, mark as NOT ready to archive.`;
-
-// JSON format suffix appended automatically — never shown to the user
-export const ARCHIVE_READY_JSON_FORMAT = `
-
-RESPOND WITH ONLY VALID JSON (no markdown, no code blocks):
-{
-  "archive_ready": true or false,
-  "reason": "brief explanation"
-}`;
-
-// Archive-ready analysis result
-export const ArchiveReadyResultSchema = z.object({
-  archive_ready: z.boolean(),
-  reason: z.string(),
-});
-
-export type ArchiveReadyResult = z.infer<typeof ArchiveReadyResultSchema>;
-
 // EA (Executive Assistant) configuration
 export const EAConfigSchema = z.object({
   enabled: z.boolean(),
@@ -426,7 +387,6 @@ export const ModelConfigSchema = z.object({
   drafts: ModelTierSchema.default("sonnet"),
   refinement: ModelTierSchema.default("sonnet"),
   calendaring: ModelTierSchema.default("sonnet"),
-  archiveReady: ModelTierSchema.default("sonnet"),
   senderLookup: ModelTierSchema.default("haiku"),
   agentDrafter: ModelTierSchema.default("sonnet"),
   agentChat: ModelTierSchema.default("opus"),
@@ -443,7 +403,6 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   drafts: "sonnet",
   refinement: "sonnet",
   calendaring: "sonnet",
-  archiveReady: "sonnet",
   senderLookup: "haiku",
   agentDrafter: "sonnet",
   agentChat: "opus",
@@ -522,7 +481,7 @@ export function resolveModelId(
  * Default backend per feature on a fresh install. Subscriptions carry the
  * generative work (flat cost); sender lookup defaults to OpenRouter because
  * it needs web search on every high-priority sender and a CLI spawn per
- * lookup is slow. Analysis/archive-ready go to Jev first (see classifier)
+ * lookup is slow. Analysis goes to Jev first (see classifier)
  * and only reach this backend when Jev is unsure.
  */
 export const DEFAULT_FEATURE_PROVIDERS: Record<keyof ModelConfig, LlmProvider> = {
@@ -530,7 +489,6 @@ export const DEFAULT_FEATURE_PROVIDERS: Record<keyof ModelConfig, LlmProvider> =
   drafts: "claude-subscription",
   refinement: "claude-subscription",
   calendaring: "claude-subscription",
-  archiveReady: "openrouter",
   senderLookup: "openrouter",
   agentDrafter: "claude-subscription",
   agentChat: "claude-subscription",
@@ -550,7 +508,7 @@ export const DEFAULT_JEV_MODEL = "typesafe/jev-1.13";
 /**
  * Triage classifier. With engine "jev", every email is first asked to Jev;
  * answers with p(yes) >= yesThreshold or <= noThreshold are final, anything
- * in between escalates to the analysis/archiveReady LLM backend.
+ * in between escalates to the analysis LLM backend.
  */
 export const ClassifierConfigSchema = z.object({
   engine: z.enum(["jev", "llm"]).default("jev"),
@@ -579,7 +537,6 @@ export const ConfigSchema = z.object({
   draftPrompt: z.string().default(DEFAULT_DRAFT_PROMPT),
   ea: EAConfigSchema.optional(),
   calendaringPrompt: z.string().optional(),
-  archiveReadyPrompt: z.string().optional(),
   autoDraft: AutoDraftConfigSchema.optional(),
   agentDrafterPrompt: z.string().optional(),
   enableSenderLookup: z.boolean().default(true),

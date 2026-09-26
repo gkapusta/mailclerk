@@ -53,7 +53,6 @@ function SplitTabsImpl() {
   const currentAccountId = useAppStore((state) => state.currentAccountId);
   const currentSplitId = useAppStore((state) => state.currentSplitId);
   const setCurrentSplitId = useAppStore((state) => state.setCurrentSplitId);
-  const archiveReadyThreadIds = useAppStore((state) => state.archiveReadyThreadIds);
   const recentlyUnsnoozedThreadIds = useAppStore((state) => state.recentlyUnsnoozedThreadIds);
   const localDrafts = useAppStore((state) => state.localDrafts);
   const { threads, needsReply, done, snoozedCount } = useThreadedEmails();
@@ -76,11 +75,6 @@ function SplitTabsImpl() {
       recentlyUnsnoozedThreadIds.has(t.threadId) ||
       !exclusiveSplits.some((s) => threadMatchesSplit(t, s));
   }, [splits, recentlyUnsnoozedThreadIds]);
-
-  const archiveReadyCount = useMemo(
-    () => threads.filter((t) => archiveReadyThreadIds.has(t.threadId) && isNonExclusive(t)).length,
-    [threads, archiveReadyThreadIds, isNonExclusive],
-  );
 
   // Count both local drafts (compose sessions) and AI-generated drafts (on emails)
   const emailDraftsCount = useMemo(
@@ -132,7 +126,7 @@ function SplitTabsImpl() {
     });
   }, [splits, currentAccountId]);
 
-  // Always show the tab bar — Priority, Other, Archive Ready always visible; All on the far right
+  // Always show the tab bar — Priority and Other always visible; All on the far right
   return (
     <div className="flex h-10 border-b border-gray-200 dark:border-gray-700 px-2 overflow-x-auto">
       {/* Primary tabs: Priority, Other */}
@@ -149,25 +143,6 @@ function SplitTabsImpl() {
         count={counts.get("__other__")}
       >
         Other
-      </Tab>
-
-      {/* Middle tabs: Archive Ready, custom splits, conditional tabs */}
-      <Tab
-        active={currentSplitId === "__archive-ready__"}
-        onClick={() => setCurrentSplitId("__archive-ready__")}
-        count={archiveReadyCount}
-      >
-        <span className="inline-flex items-center gap-1">
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"
-            />
-          </svg>
-          Archive Ready
-        </span>
       </Tab>
 
       {/* Custom splits */}

@@ -13,7 +13,6 @@ import {
   type ClassifierConfig,
   DEFAULT_ANALYSIS_PROMPT,
   DEFAULT_DRAFT_PROMPT,
-  DEFAULT_ARCHIVE_READY_PROMPT,
   DEFAULT_STYLE_PROMPT,
   DEFAULT_AGENT_DRAFTER_PROMPT,
   DEFAULT_MODEL_CONFIG,
@@ -25,7 +24,6 @@ import {
 } from "../../shared/types";
 import { migrateConfigToV4 } from "./config-migrations";
 import { resetAnalyzer } from "./analysis.ipc";
-import { resetArchiveReadyAnalyzer } from "./archive-ready.ipc";
 import { setOpenRouterApiKey, getUsageStats, getCallHistory } from "../services/llm-service";
 import {
   getAiBackendStatus,
@@ -38,7 +36,6 @@ import {
   getSenderProfile,
   clearInboxAnalyses,
   clearInboxPendingDraftsAndTraces,
-  clearInboxArchiveReady,
   type SenderProfile,
 } from "../db";
 import { getEnrichmentBySender } from "../extensions/enrichment-store";
@@ -304,7 +301,6 @@ export function registerSettingsIpc(): void {
         "openrouterApiKey" in config
       ) {
         resetAnalyzer();
-        resetArchiveReadyAnalyzer();
         prefetchService.reset();
       }
 
@@ -324,7 +320,6 @@ export function registerSettingsIpc(): void {
       IpcResponse<{
         analysisPrompt: string;
         draftPrompt: string;
-        archiveReadyPrompt: string;
         stylePrompt: string;
         agentDrafterPrompt: string;
       }>
@@ -336,7 +331,6 @@ export function registerSettingsIpc(): void {
           data: {
             analysisPrompt: config.analysisPrompt || DEFAULT_ANALYSIS_PROMPT,
             draftPrompt: config.draftPrompt || DEFAULT_DRAFT_PROMPT,
-            archiveReadyPrompt: config.archiveReadyPrompt || DEFAULT_ARCHIVE_READY_PROMPT,
             stylePrompt: config.stylePrompt || DEFAULT_STYLE_PROMPT,
             agentDrafterPrompt: config.agentDrafterPrompt || DEFAULT_AGENT_DRAFTER_PROMPT,
           },
@@ -358,13 +352,11 @@ export function registerSettingsIpc(): void {
       {
         analysisPrompt,
         draftPrompt,
-        archiveReadyPrompt,
         stylePrompt,
         agentDrafterPrompt,
       }: {
         analysisPrompt?: string;
         draftPrompt?: string;
-        archiveReadyPrompt?: string;
         stylePrompt?: string;
         agentDrafterPrompt?: string;
       },
@@ -372,7 +364,6 @@ export function registerSettingsIpc(): void {
       IpcResponse<{
         analysisChanged: boolean;
         draftChanged: boolean;
-        archiveReadyChanged: boolean;
         agentDrafterChanged: boolean;
       }>
     > => {
@@ -383,8 +374,6 @@ export function registerSettingsIpc(): void {
 
         const currentAnalysis = currentConfig.analysisPrompt || DEFAULT_ANALYSIS_PROMPT;
         const currentDraft = currentConfig.draftPrompt || DEFAULT_DRAFT_PROMPT;
-        const currentArchiveReady =
-          currentConfig.archiveReadyPrompt || DEFAULT_ARCHIVE_READY_PROMPT;
         const currentAgentDrafter =
           currentConfig.agentDrafterPrompt || DEFAULT_AGENT_DRAFTER_PROMPT;
 
@@ -395,10 +384,6 @@ export function registerSettingsIpc(): void {
             : currentAnalysis;
         const newDraft =
           draftPrompt !== undefined ? draftPrompt || DEFAULT_DRAFT_PROMPT : currentDraft;
-        const newArchiveReady =
-          archiveReadyPrompt !== undefined
-            ? archiveReadyPrompt || DEFAULT_ARCHIVE_READY_PROMPT
-            : currentArchiveReady;
         const newAgentDrafter =
           agentDrafterPrompt !== undefined
             ? agentDrafterPrompt || DEFAULT_AGENT_DRAFTER_PROMPT
@@ -407,13 +392,11 @@ export function registerSettingsIpc(): void {
         // Detect which prompts actually changed
         const analysisChanged = newAnalysis !== currentAnalysis;
         const draftChanged = newDraft !== currentDraft;
-        const archiveReadyChanged = newArchiveReady !== currentArchiveReady;
         const agentDrafterChanged = newAgentDrafter !== currentAgentDrafter;
 
         // Store clean prompts (without format suffixes — those are appended at runtime)
         if (analysisPrompt !== undefined) updates.analysisPrompt = newAnalysis;
         if (draftPrompt !== undefined) updates.draftPrompt = newDraft;
-        if (archiveReadyPrompt !== undefined) updates.archiveReadyPrompt = newArchiveReady;
         if (stylePrompt !== undefined) {
           updates.stylePrompt = stylePrompt || DEFAULT_STYLE_PROMPT;
         }
@@ -439,9 +422,6 @@ export function registerSettingsIpc(): void {
           log.info(
             `[Settings] Also cleared ${clearedDrafts} pending drafts, ${clearedTraces} agent traces (depend on analysis)`,
           );
-          // Archive-ready depends on analysis too
-          const clearedArchive = clearInboxArchiveReady();
-          log.info(`[Settings] Also cleared ${clearedArchive} inbox archive-ready results`);
         } else {
           if (draftChanged || agentDrafterChanged) {
             const { draftsCleared: cleared, tracesCleared } = clearInboxPendingDraftsAndTraces();
@@ -449,20 +429,12 @@ export function registerSettingsIpc(): void {
               `[Settings] ${agentDrafterChanged ? "Agent drafter" : "Draft"} prompt changed — cleared ${cleared} pending drafts, ${tracesCleared} agent traces`,
             );
           }
-          if (archiveReadyChanged) {
-            const cleared = clearInboxArchiveReady();
-            log.info(
-              `[Settings] Archive-ready prompt changed — cleared ${cleared} inbox archive-ready results`,
-            );
-          }
         }
 
         // Reset service instances to pick up new prompts
         resetAnalyzer();
-        resetArchiveReadyAnalyzer();
 
-        const anyChanged =
-          analysisChanged || draftChanged || archiveReadyChanged || agentDrafterChanged;
+        const anyChanged = analysisChanged || draftChanged || agentDrafterChanged;
 
         if (anyChanged) {
           // Clear tracking sets to re-process; use clearForRerun so the DB-seeded
@@ -475,7 +447,6 @@ export function registerSettingsIpc(): void {
             win.webContents.send("prompts:changed", {
               analysisChanged,
               draftChanged,
-              archiveReadyChanged,
               agentDrafterChanged,
             });
           }
@@ -490,7 +461,7 @@ export function registerSettingsIpc(): void {
 
         return {
           success: true,
-          data: { analysisChanged, draftChanged, archiveReadyChanged, agentDrafterChanged },
+          data: { analysisChanged, draftChanged, agentDrafterChanged },
         };
       } catch (error) {
         return {

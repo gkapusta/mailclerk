@@ -20,7 +20,7 @@ export function clearOnboardingClient(accountId: string): void {
 export function registerOnboardingIpc(): void {
   /**
    * Run the initial sync for a newly-added account during onboarding.
-   * Fetches emails, marks old ones as skip + archive-ready, but does NOT
+   * Fetches emails, marks old ones as skip, but does NOT
    * start the sync loop or prefetch pipeline. The caller must invoke
    * onboarding:start-processing after showing the triage screen.
    */

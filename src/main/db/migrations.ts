@@ -467,6 +467,13 @@ export const NUMBERED_MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE analyses ADD COLUMN classification TEXT");
     },
   },
+  {
+    version: 11,
+    name: "drop_archive_ready",
+    up: (db) => {
+      db.exec("DROP TABLE IF EXISTS archive_ready");
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

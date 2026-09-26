@@ -64,25 +64,6 @@ async function commitAction(item: UndoActionItem, removeFromQueue: () => void): 
           removeFromQueue();
           addEmails(failedEmails);
         }
-
-        // Only dismiss archive-ready threads whose emails all succeeded
-        if (item.archiveReadyThreadIds && item.archiveReadyThreadIds.length > 0) {
-          const failedEmailIds = new Set(failedEmails.map((e) => e.id));
-          const store = useAppStore.getState();
-          for (const threadId of item.archiveReadyThreadIds) {
-            const threadFailed = item.emails
-              .filter((e) => e.threadId === threadId)
-              .some((e) => failedEmailIds.has(e.id));
-            if (!threadFailed) {
-              store.removeArchiveReadyThread(threadId);
-              api()
-                .archiveReady.dismiss(threadId, accountId)
-                .catch((err: unknown) =>
-                  console.error("Failed to dismiss archive-ready thread:", err),
-                );
-            }
-          }
-        }
       } catch (err: unknown) {
         console.error(
           `[Archive] Batch ${item.type} rejected, restoring ${item.emails.length} emails:`,

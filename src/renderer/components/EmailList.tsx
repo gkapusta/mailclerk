@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { threadQueryOptions } from "../utils/thread-query";
 import React, { useEffect, useRef, useCallback, useMemo, memo } from "react";
-import type { InboxDensity, SnoozedEmail, DashboardEmail, LocalDraft } from "../../shared/types";
+import type { InboxDensity, SnoozedEmail, LocalDraft } from "../../shared/types";
 import { useAppStore, useSplitFilteredThreads, type EmailThread } from "../store";
 import { EmailRow } from "./EmailRow";
 import { DraftRow } from "./DraftRow";
@@ -73,9 +73,6 @@ function EmailListImpl() {
     clearSelectedThreads,
     selectAllThreads,
     setCurrentSplitId,
-    setArchiveReadyThreads,
-    removeEmails,
-    addUndoAction,
     setSelectedDraftId,
     removeRecentlyUnsnoozedThread,
     markThreadAsRead,
@@ -111,7 +108,6 @@ function EmailListImpl() {
   // reordered (e.g. primary flag toggled, new account inserted).
   const accountIdsKey = [...targetAccountIds].sort().join(",");
 
-  const isArchiveReadyView = currentSplitId === "__archive-ready__";
   const isDraftsView = currentSplitId === "__drafts__";
   const isSnoozedView = currentSplitId === "__snoozed__";
   const _isPriorityView = currentSplitId === "__priority__";
@@ -243,73 +239,6 @@ function EmailListImpl() {
     };
   }, []);
 
-  // Load archive-ready threads on mount / account switch. Fans out across
-  // accounts in unified mode.
-  useEffect(() => {
-    if (targetAccountIds.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      const responses = await Promise.all(
-        targetAccountIds.map((aid) =>
-          window.api.archiveReady
-            .getThreads(aid)
-            .then(
-              (r: { success: boolean; data?: Array<{ threadId: string; reason: string }> }) => r,
-            )
-            .catch(
-              () =>
-                ({ success: false }) as {
-                  success: boolean;
-                  data?: Array<{ threadId: string; reason: string }>;
-                },
-            ),
-        ),
-      );
-      if (cancelled) return;
-      const merged: Array<{ threadId: string; reason: string }> = [];
-      for (const r of responses) {
-        if (r.success && r.data) merged.push(...r.data);
-      }
-      setArchiveReadyThreads(merged);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [accountIdsKey, setArchiveReadyThreads]);
-
-  // Listen for new archive-ready results from background prefetch
-  useEffect(() => {
-    window.api.archiveReady.onResult(
-      (data: { threadId: string; accountId: string; isReady: boolean; reason: string }) => {
-        if (!acceptAccount(data.accountId)) return;
-        if (data.isReady) {
-          // Add single thread to the set
-          useAppStore.setState((state) => {
-            const newIds = new Set(state.archiveReadyThreadIds);
-            newIds.add(data.threadId);
-            const newReasons = new Map(state.archiveReadyReasons);
-            newReasons.set(data.threadId, data.reason);
-            return { archiveReadyThreadIds: newIds, archiveReadyReasons: newReasons };
-          });
-        } else {
-          // Remove thread from archive-ready (new activity invalidated it)
-          useAppStore.setState((state) => {
-            if (!state.archiveReadyThreadIds.has(data.threadId)) return state;
-            const newIds = new Set(state.archiveReadyThreadIds);
-            newIds.delete(data.threadId);
-            const newReasons = new Map(state.archiveReadyReasons);
-            newReasons.delete(data.threadId);
-            return { archiveReadyThreadIds: newIds, archiveReadyReasons: newReasons };
-          });
-        }
-      },
-    );
-
-    return () => {
-      window.api.archiveReady.removeAllListeners();
-    };
-  }, []);
-
   // Expire recently-replied grace periods.
   // When a thread is added to recentlyRepliedThreadIds, schedule its removal
   // after 3 minutes so the thread naturally moves to its correct category.
@@ -333,57 +262,6 @@ function EmailListImpl() {
       for (const t of timers) clearTimeout(t);
     };
   }, [recentlyRepliedThreadIds]);
-
-  const handleArchiveAll = useCallback(() => {
-    // Use the *displayed* threads (deferred, with `excludeExclusive` already
-    // applied by useSplitFilteredThreads). They're rendered together so they
-    // always reflect the same snapshot — archiving exactly what the user sees.
-    //
-    // Don't substitute live values here: an earlier attempt rebuilt the
-    // set from `state.emails` + `state.archiveReadyThreadIds` to dodge the
-    // 1-frame useDeferredValue lag, but that bypassed `excludeExclusive`
-    // and would have silently archived threads that live in an exclusive
-    // split and aren't visible in the Archive Ready view.
-    //
-    // In unified mode currentAccountId is null and that's fine — each
-    // thread carries its own accountId for per-account undo grouping below.
-    if (threads.length === 0) return;
-
-    // Group threads by their owning account so each undo entry stays scoped
-    // to a single account (the undo IPC path is per-account).
-    const { emails: currentEmails } = useAppStore.getState();
-    const byAccount = new Map<string, { threads: EmailThread[]; emails: DashboardEmail[] }>();
-    for (const thread of threads) {
-      const aid = thread.latestEmail.accountId;
-      if (!aid) continue;
-      const entry = byAccount.get(aid) ?? { threads: [], emails: [] };
-      entry.threads.push(thread);
-      for (const email of currentEmails.filter((e) => e.threadId === thread.threadId)) {
-        entry.emails.push(email);
-      }
-      byAccount.set(aid, entry);
-    }
-
-    if (byAccount.size === 0) return;
-
-    const allEmailIds = Array.from(byAccount.values()).flatMap((g) => g.emails.map((e) => e.id));
-    removeEmails(allEmailIds);
-    setCurrentSplitId("__priority__");
-
-    let i = 0;
-    for (const [accountId, group] of byAccount) {
-      addUndoAction({
-        id: `archive-all-${Date.now()}-${i++}`,
-        type: "archive",
-        threadCount: group.threads.length,
-        accountId,
-        emails: group.emails,
-        scheduledAt: Date.now(),
-        delayMs: 5000,
-        archiveReadyThreadIds: group.threads.map((t) => t.threadId),
-      });
-    }
-  }, [threads, removeEmails, setCurrentSplitId, addUndoAction]);
 
   // In unified mode (currentAccountId === null) surface the first account
   // that's still mid-initial-sync, so the progress banner doesn't go invisible
@@ -500,8 +378,8 @@ function EmailListImpl() {
   const items = useMemo((): ListItem[] => {
     if (isDraftsView) return []; // Drafts view is non-virtualized
     const result: ListItem[] = [];
-    // Drafts at top (except in archive-ready and sent views)
-    if (localDrafts.length > 0 && !isArchiveReadyView && !isSentView) {
+    // Drafts at top (except in the sent view)
+    if (localDrafts.length > 0 && !isSentView) {
       let draftsToShow: LocalDraft[];
       if (isSnoozedView) {
         draftsToShow = localDrafts.filter((d) => d.threadId && snoozedThreads.has(d.threadId));
@@ -527,7 +405,6 @@ function EmailListImpl() {
     threads,
     localDrafts,
     isDraftsView,
-    isArchiveReadyView,
     isSentView,
     isSnoozedView,
     snoozedThreads,
@@ -647,22 +524,6 @@ function EmailListImpl() {
           </button>
         </div>
         <div className="flex items-center gap-2">
-          {isArchiveReadyView && threads.length > 0 && (
-            <button
-              onClick={handleArchiveAll}
-              className="px-2.5 py-1 text-xs font-medium text-white bg-green-600 dark:bg-green-500 hover:bg-green-700 dark:hover:bg-green-600 rounded transition-colors flex items-center gap-1"
-            >
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              Archive All
-            </button>
-          )}
           {isAnalyzingTask && (
             <span className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400">
               <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">

@@ -23,19 +23,6 @@ export function notifyEmailAnalyzed(emailId: string): void {
   }
 }
 
-// Notify renderer when a thread's archive-readiness is determined
-export function notifyArchiveReady(
-  threadId: string,
-  accountId: string,
-  isReady: boolean,
-  reason: string,
-): void {
-  const window = getMainWindow();
-  if (!window) return;
-
-  window.webContents.send("archive-ready:result", { threadId, accountId, isReady, reason });
-}
-
 export function registerPrefetchIpc(): void {
   // Set up progress listener to emit events to renderer
   prefetchService.onProgress((progress) => {

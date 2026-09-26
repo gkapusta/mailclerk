@@ -86,7 +86,7 @@ function decodeHtmlEntities(text: string): string {
 //
 // Pills only show in non-priority tabs (the Priority tab is implicitly all
 // priority emails, so the pill would just be visual noise there). When the tab
-// is mixed (All / custom splits / Drafts / Snoozed / Archive Ready / Other),
+// is mixed (All / custom splits / Drafts / Snoozed / Other),
 // the pill helps the user spot priority emails vs. completed drafts.
 function getPriorityLabel(
   thread: EmailThread,

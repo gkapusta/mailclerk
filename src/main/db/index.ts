@@ -845,51 +845,6 @@ function getMergedGmailThreadIds(threadId: string, accountId?: string): string[]
   return [...threadIds];
 }
 
-/**
- * Get a single email ID for a thread — lightweight alternative to getEmailsByThread
- * when you only need an email ID (e.g. for task queueing). Avoids the expensive
- * BFS thread-merge and full JOIN.
- */
-export function getFirstEmailIdForThread(threadId: string, accountId?: string): string | null {
-  const db = getDatabase();
-  // Resolve merged thread IDs so we find emails even when Gmail has
-  // split a conversation across multiple thread_id values.
-  const allThreadIds = getMergedGmailThreadIds(threadId, accountId);
-  const accountFilter = accountId ? " AND account_id = ?" : "";
-  const placeholders = allThreadIds.map(() => "?").join(",");
-  const params = accountId ? [...allThreadIds, accountId] : allThreadIds;
-  const row = db
-    .prepare(`SELECT id FROM emails WHERE thread_id IN (${placeholders})${accountFilter} LIMIT 1`)
-    .get(...params) as { id: string } | undefined;
-  return row?.id ?? null;
-}
-
-/**
- * Check if all non-SENT emails in a thread have been analyzed.
- * Lightweight alternative to loading the full thread via getEmailsByThread.
- */
-export function isThreadFullyAnalyzed(threadId: string, accountId?: string): boolean {
-  const db = getDatabase();
-  const allThreadIds = getMergedGmailThreadIds(threadId, accountId);
-  const accountFilter = accountId ? " AND e.account_id = ?" : "";
-  const placeholders = allThreadIds.map(() => "?").join(",");
-  const params = accountId ? [...allThreadIds, accountId] : allThreadIds;
-  // Count inbox (non-SENT) emails that don't have an analysis row
-  const row = db
-    .prepare(
-      `
-    SELECT COUNT(*) as unanalyzed
-    FROM emails e
-    LEFT JOIN analyses a ON e.id = a.email_id
-    WHERE e.thread_id IN (${placeholders})${accountFilter}
-      AND (e.label_ids IS NULL OR e.label_ids NOT LIKE '%"SENT"%')
-      AND a.email_id IS NULL
-  `,
-    )
-    .get(...params) as { unanalyzed: number };
-  return row.unanalyzed === 0;
-}
-
 function rowToDashboardEmail(row: Record<string, unknown>): DashboardEmail {
   // Parse labelIds from JSON string if present
   let labelIds: string[] | undefined;
@@ -1406,20 +1361,6 @@ export function clearInboxPendingDrafts(): number {
   return result.changes;
 }
 
-export function clearInboxArchiveReady(): number {
-  const db = getDatabase();
-  const result = db
-    .prepare(
-      `
-    DELETE FROM archive_ready WHERE thread_id IN (
-      SELECT DISTINCT thread_id FROM emails WHERE label_ids IS NULL OR label_ids LIKE '%"INBOX"%'
-    )
-  `,
-    )
-    .run();
-  return result.changes;
-}
-
 // Sent email operations
 export function saveSentEmail(email: SentEmail): void {
   const db = getDatabase();
@@ -1725,7 +1666,6 @@ export function removeAccount(accountId: string): void {
       "DELETE FROM analyses WHERE email_id IN (SELECT id FROM emails WHERE account_id = ?)",
     ).run(accountId);
     // Delete data keyed by account_id
-    db.prepare("DELETE FROM archive_ready WHERE account_id = ?").run(accountId);
     db.prepare("DELETE FROM snoozed_emails WHERE account_id = ?").run(accountId);
     db.prepare("DELETE FROM scheduled_messages WHERE account_id = ?").run(accountId);
     db.prepare("DELETE FROM outbox WHERE account_id = ?").run(accountId);
@@ -3148,156 +3088,22 @@ export function clearSentOutbox(): number {
   return result.changes;
 }
 
-// ============================================
-// Archive-ready operations
-// ============================================
-
-export type ArchiveReadyRow = {
-  threadId: string;
-  accountId: string;
-  isReady: boolean;
-  reason: string;
-  analyzedAt: number;
-  dismissed: boolean;
-};
-
-export function saveArchiveReady(
-  threadId: string,
-  accountId: string,
-  isReady: boolean,
-  reason: string,
-): void {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    INSERT INTO archive_ready (thread_id, account_id, is_ready, reason, analyzed_at, dismissed)
-    VALUES (?, ?, ?, ?, ?, 0)
-    ON CONFLICT(thread_id, account_id) DO UPDATE SET
-      is_ready = excluded.is_ready,
-      reason = excluded.reason,
-      analyzed_at = excluded.analyzed_at,
-      dismissed = 0
-  `);
-  stmt.run(threadId, accountId, isReady ? 1 : 0, reason, Date.now());
-}
-
 /**
- * Batch-mark emails as skipped during onboarding.
- * Inserts analysis rows (needs_reply=false) and archive_ready rows
- * (is_ready=true) so these emails are treated as already-processed by
- * the prefetch pipeline.
+ * Mark emails that predate app setup as analyzed (needs_reply = false) so the
+ * pipeline skips them.
  */
-export function batchInsertOnboardingSkips(
-  emailIds: string[],
-  threadIds: string[],
-  accountId: string,
-): void {
+export function batchInsertOnboardingSkips(emailIds: string[]): void {
   if (emailIds.length === 0) return;
-
   const db = getDatabase();
   const now = Date.now();
-  const reason = "Pre-existing email before app setup";
-
   const insertAnalysis = db.prepare(`
     INSERT OR IGNORE INTO analyses (email_id, needs_reply, reason, analyzed_at)
-    VALUES (?, 0, ?, ?)
+    VALUES (?, 0, 'Pre-existing email before app setup', ?)
   `);
-  const insertArchiveReady = db.prepare(`
-    INSERT INTO archive_ready (thread_id, account_id, is_ready, reason, analyzed_at, dismissed)
-    VALUES (?, ?, 1, ?, ?, 0)
-    ON CONFLICT(thread_id, account_id) DO UPDATE SET
-      is_ready = 1,
-      reason = excluded.reason,
-      analyzed_at = excluded.analyzed_at,
-      dismissed = CASE WHEN dismissed = 1 THEN 1 ELSE 0 END
-  `);
-
-  const runAll = db.transaction(() => {
-    for (const emailId of emailIds) {
-      insertAnalysis.run(emailId, reason, now);
-    }
-    for (const threadId of threadIds) {
-      insertArchiveReady.run(threadId, accountId, reason, now);
-    }
-  });
-  runAll();
-
-  log.info(
-    `[DB] Onboarding: marked ${emailIds.length} emails as skip, ${threadIds.length} threads as archive-ready`,
-  );
-}
-
-export function getArchiveReadyThreads(accountId: string): ArchiveReadyRow[] {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    SELECT thread_id as threadId, account_id as accountId, is_ready as isReady,
-           reason, analyzed_at as analyzedAt, dismissed
-    FROM archive_ready
-    WHERE account_id = ? AND is_ready = 1 AND dismissed = 0
-    ORDER BY analyzed_at DESC
-  `);
-  const rows = stmt.all(accountId) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    threadId: row.threadId as string,
-    accountId: row.accountId as string,
-    isReady: Boolean(row.isReady),
-    reason: row.reason as string,
-    analyzedAt: row.analyzedAt as number,
-    dismissed: Boolean(row.dismissed),
-  }));
-}
-
-export function getArchiveReadyForThread(
-  threadId: string,
-  accountId: string,
-): ArchiveReadyRow | null {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    SELECT thread_id as threadId, account_id as accountId, is_ready as isReady,
-           reason, analyzed_at as analyzedAt, dismissed
-    FROM archive_ready
-    WHERE thread_id = ? AND account_id = ?
-  `);
-  const row = stmt.get(threadId, accountId) as Record<string, unknown> | undefined;
-  if (!row) return null;
-  return {
-    threadId: row.threadId as string,
-    accountId: row.accountId as string,
-    isReady: Boolean(row.isReady),
-    reason: row.reason as string,
-    analyzedAt: row.analyzedAt as number,
-    dismissed: Boolean(row.dismissed),
-  };
-}
-
-export function dismissArchiveReady(threadId: string, accountId: string): void {
-  const db = getDatabase();
-  db.prepare("UPDATE archive_ready SET dismissed = 1 WHERE thread_id = ? AND account_id = ?").run(
-    threadId,
-    accountId,
-  );
-}
-
-export function clearArchiveReady(accountId: string): void {
-  const db = getDatabase();
-  db.prepare("DELETE FROM archive_ready WHERE account_id = ?").run(accountId);
-}
-
-export function deleteArchiveReadyForThreads(threadIds: string[], accountId: string): void {
-  if (threadIds.length === 0) return;
-  const db = getDatabase();
-  const placeholders = threadIds.map(() => "?").join(",");
-  db.prepare(
-    `DELETE FROM archive_ready WHERE thread_id IN (${placeholders}) AND account_id = ?`,
-  ).run(...threadIds, accountId);
-}
-
-export function getAnalyzedArchiveThreadIds(accountId: string): Set<string> {
-  const db = getDatabase();
-  const stmt = db.prepare(
-    "SELECT thread_id FROM archive_ready WHERE account_id = ? AND dismissed = 0",
-  );
-  const rows = stmt.all(accountId) as { thread_id: string }[];
-  return new Set(rows.map((r) => r.thread_id));
+  db.transaction(() => {
+    for (const emailId of emailIds) insertAnalysis.run(emailId, now);
+  })();
+  log.info(`[DB] Onboarding: marked ${emailIds.length} emails as skip`);
 }
 
 // ============================================

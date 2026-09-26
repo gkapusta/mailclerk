@@ -240,7 +240,7 @@ function SplitEditor({ split, onSave, onCancel, existingCount }: SplitEditorProp
                 Exclusive
               </span>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                Hide matching emails from "All" inbox and "Archive Ready"
+                Hide matching emails from the "All" inbox
               </p>
             </div>
           </label>

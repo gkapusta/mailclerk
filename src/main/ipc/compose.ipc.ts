@@ -9,8 +9,6 @@ import {
   getLocalDrafts,
   deleteLocalDraft,
   updateLocalDraftGmailId,
-  deleteArchiveReadyForThreads,
-  getArchiveReadyForThread,
   getEmailsByThread,
   updateEmailLabelIds,
   getSendAsAliases,
@@ -19,7 +17,6 @@ import {
 } from "../db";
 import { networkMonitor } from "../services/network-monitor";
 import { outboxService } from "../services/outbox-service";
-import { prefetchService } from "../services/prefetch-service";
 import { isNetworkError } from "../services/network-errors";
 import { learnFromDraftEdit } from "../services/draft-edit-learner";
 import type {
@@ -196,52 +193,6 @@ function extractReplyInfo(
   };
 }
 
-// Delay before re-queuing archive-ready analysis after sending a reply.
-// Matches the renderer grace period so the thread doesn't get recategorized
-// while the user is still working through their inbox.
-const REANALYSIS_DELAY_MS = 3 * 60 * 1000; // 3 minutes
-
-// Track pending reanalysis timers so we can cancel stale ones.
-// Exported so email-sync can skip redundant re-queues for threads already scheduled.
-const pendingReanalysisTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-/** Check if a thread already has a pending delayed reanalysis from a recent reply. */
-export function hasPendingReanalysis(threadId: string): boolean {
-  return pendingReanalysisTimers.has(threadId);
-}
-
-/**
- * Clear archive-ready status for a thread and schedule re-analysis.
- * Called after sending a reply. The re-analysis is delayed so the thread
- * keeps its position in the inbox while the user moves to the next email.
- */
-function triggerThreadReanalysis(threadId: string, accountId: string): void {
-  const existing = getArchiveReadyForThread(threadId, accountId);
-  if (existing?.isReady) {
-    deleteArchiveReadyForThreads([threadId], accountId);
-    // Notify renderer to remove from archive-ready set
-    import("./prefetch.ipc")
-      .then(({ notifyArchiveReady }) => {
-        notifyArchiveReady(threadId, accountId, false, "");
-      })
-      .catch((err) => log.error({ err }, "Unhandled error"));
-  }
-
-  // Cancel any previously pending reanalysis for this thread
-  const existingTimer = pendingReanalysisTimers.get(threadId);
-  if (existingTimer) {
-    clearTimeout(existingTimer);
-  }
-
-  // Delay re-queue so the thread isn't immediately recategorized
-  const timer = setTimeout(() => {
-    pendingReanalysisTimers.delete(threadId);
-    prefetchService.requeueArchiveReadyForThreads([threadId], accountId);
-  }, REANALYSIS_DELAY_MS);
-
-  pendingReanalysisTimers.set(threadId, timer);
-}
-
 /**
  * Mark all messages in a thread as read after sending a reply.
  * Uses Gmail's threads.modify API (single call for the whole thread),
@@ -321,10 +272,9 @@ export function registerComposeIpc(): void {
 
         const result = await client.sendMessage(options);
 
-        // After sending a reply, mark the thread as read and re-queue analysis
+        // After sending a reply, mark the thread as read.
         // Skip for forwards — forwarding doesn't mean the user addressed the original conversation
         if (options.threadId && !options.isForward) {
-          triggerThreadReanalysis(options.threadId, options.accountId);
           // Fire-and-forget: mark thread read so Gmail shows it as read
           markThreadAsReadAfterSend(client, options.threadId, options.accountId);
           // Fire-and-forget: learn from draft edits (compare AI draft vs what was sent)

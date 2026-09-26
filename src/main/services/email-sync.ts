@@ -9,8 +9,6 @@ import {
   getInboxThreadIds,
   getEmail,
   updateEmailLabelIds,
-  deleteArchiveReadyForThreads,
-  getArchiveReadyForThread,
   batchInsertOnboardingSkips,
 } from "../db";
 import { cleanupStaleDraftsForThread, deleteGmailDraftById } from "./gmail-draft-sync";
@@ -397,21 +395,6 @@ class EmailSyncService {
 
     if (newEmails.length > 0) {
       this.onNewEmails?.(accountId, newEmails);
-
-      // Sent emails change thread completeness — re-evaluate archive-readiness.
-      // Skip threads that already have a delayed reanalysis from compose (user
-      // just replied through the app — the timer in compose.ipc.ts handles it).
-      // Lazy import to avoid circular dependency (compose.ipc → sync.ipc → email-sync → compose.ipc).
-      const sentEmails = newEmails.filter((e) => e.labelIds?.includes("SENT"));
-      if (sentEmails.length > 0) {
-        const { hasPendingReanalysis } = await import("../ipc/compose.ipc");
-        const sentThreadIds = [...new Set(sentEmails.map((e) => e.threadId))].filter(
-          (tid) => !hasPendingReanalysis(tid),
-        );
-        if (sentThreadIds.length > 0) {
-          prefetchService.requeueArchiveReadyForThreads(sentThreadIds, accountId);
-        }
-      }
     }
   }
 
@@ -664,12 +647,7 @@ class EmailSyncService {
       const overflow = sorted.slice(EmailSyncService.MAX_ANALYSIS_EMAILS);
 
       if (overflow.length > 0) {
-        const skipIds = overflow.map((e) => e.id);
-        const analysisThreadIds = new Set(analysisWindow.map((e) => e.threadId));
-        const skipThreadIds = [...new Set(overflow.map((e) => e.threadId))].filter(
-          (tid) => !analysisThreadIds.has(tid),
-        );
-        batchInsertOnboardingSkips(skipIds, skipThreadIds, accountId);
+        batchInsertOnboardingSkips(overflow.map((e) => e.id));
         log.info(
           `[Sync] First-time triage for ${accountId}: ` +
             `${analysisWindow.length} to analyze, ${overflow.length} overflow skipped`,
@@ -688,7 +666,7 @@ class EmailSyncService {
           }
         }
 
-        // Emit the triaged updates so renderer reflects skip/archive-ready state
+        // Emit the triaged updates so renderer reflects the skip state
         if (!options?.suppressNotification) {
           this.onNewEmails?.(
             accountId,
@@ -725,7 +703,7 @@ class EmailSyncService {
 
   /**
    * How many of the synced emails will go through the analysis pipeline.
-   * The rest (501–5000) are synced but marked skip + archive-ready.
+   * The rest (501–5000) are synced but marked skip.
    */
   static readonly MAX_ANALYSIS_EMAILS = 500;
 
@@ -735,7 +713,7 @@ class EmailSyncService {
    * Syncs up to MAX_SYNC_EMAILS (2500) from Gmail. Of those:
    *  - The newest MAX_ANALYSIS_EMAILS (500) are candidates for analysis,
    *    except any older than 3 months which are also skipped.
-   *  - Everything beyond that is marked skip + archive-ready.
+   *  - Everything beyond that is marked skip.
    *
    * Does NOT start the sync loop or trigger prefetch — caller must do
    * that after the triage screen is shown.
@@ -791,17 +769,11 @@ class EmailSyncService {
     const recentEmails = analysisWindow.filter((e) => new Date(e.date).getTime() >= cutoffMs);
     const oldInWindow = analysisWindow.filter((e) => new Date(e.date).getTime() < cutoffMs);
 
-    // Everything beyond 500 + old emails within the 500 → skip + archive-ready
+    // Everything beyond 500 + old emails within the 500 → skip
     const toSkip = [...overflow, ...oldInWindow];
 
     if (toSkip.length > 0) {
-      const skipIds = toSkip.map((e) => e.id);
-      // Don't mark threads as archive-ready if they also contain recent emails
-      const recentThreadIds = new Set(recentEmails.map((e) => e.threadId));
-      const skipThreadIds = [...new Set(toSkip.map((e) => e.threadId))].filter(
-        (tid) => !recentThreadIds.has(tid),
-      );
-      batchInsertOnboardingSkips(skipIds, skipThreadIds, accountId);
+      batchInsertOnboardingSkips(toSkip.map((e) => e.id));
       log.info(
         `[Sync] Onboarding triage for ${accountId}: ` +
           `${recentEmails.length} to analyze, ${oldInWindow.length} old in window, ` +
@@ -953,31 +925,6 @@ class EmailSyncService {
           .queueEmails(newEmails.map((e) => e.id))
           .catch((err) => log.error({ err }, "Unhandled error"));
 
-        // New received emails invalidate archive-ready status for their threads —
-        // remove immediately so the thread goes back to the prioritized inbox.
-        const receivedEmails = newEmails.filter((e) => !e.labelIds?.includes("SENT"));
-        if (receivedEmails.length > 0) {
-          const receivedThreadIds = [...new Set(receivedEmails.map((e) => e.threadId))];
-          this.clearArchiveReadyForThreads(receivedThreadIds, accountId);
-          // Re-queue archive-ready analysis with the new email context
-          prefetchService.requeueArchiveReadyForThreads(receivedThreadIds, accountId);
-        }
-
-        // Sent emails change thread completeness — re-evaluate archive-readiness.
-        // Skip threads with a pending delayed reanalysis from compose (the user
-        // just replied through the app and the grace-period timer handles it).
-        // Lazy import to avoid circular dependency (compose.ipc → sync.ipc → email-sync → compose.ipc).
-        const sentEmails = newEmails.filter((e) => e.labelIds?.includes("SENT"));
-        if (sentEmails.length > 0) {
-          const sentThreadIds = [...new Set(sentEmails.map((e) => e.threadId))];
-          this.clearArchiveReadyForThreads(sentThreadIds, accountId);
-          const { hasPendingReanalysis } = await import("../ipc/compose.ipc");
-          const threadIdsToRequeue = sentThreadIds.filter((tid) => !hasPendingReanalysis(tid));
-          if (threadIdsToRequeue.length > 0) {
-            prefetchService.requeueArchiveReadyForThreads(threadIdsToRequeue, accountId);
-          }
-        }
-
         // --- Draft cleanup: remove stale drafts when new activity supersedes them ---
         // Any new email in a thread with existing drafts invalidates those drafts:
         //   - User replied from another client (SENT) → draft is superseded
@@ -1128,35 +1075,6 @@ class EmailSyncService {
         // Non-auth error (network) — ignore, regular sync will handle it
       }
     }
-  }
-
-  /**
-   * Clear archive-ready status for threads and notify the renderer.
-   * Called when new emails arrive (received or sent) that invalidate prior analysis.
-   */
-  private clearArchiveReadyForThreads(threadIds: string[], accountId: string): void {
-    // Check which threads actually had archive-ready status
-    const affectedThreadIds = threadIds.filter((tid) => {
-      const result = getArchiveReadyForThread(tid, accountId);
-      return result?.isReady;
-    });
-
-    if (affectedThreadIds.length === 0) return;
-
-    log.info(
-      `[Sync] Clearing archive-ready for ${affectedThreadIds.length} threads (new activity detected)`,
-    );
-    deleteArchiveReadyForThreads(affectedThreadIds, accountId);
-
-    // Notify renderer to remove from archive-ready set
-    // Use lazy import to avoid circular dependency
-    import("../ipc/prefetch.ipc")
-      .then(({ notifyArchiveReady }) => {
-        for (const threadId of affectedThreadIds) {
-          notifyArchiveReady(threadId, accountId, false, "");
-        }
-      })
-      .catch((err) => log.error({ err }, "Unhandled error"));
   }
 
   /**

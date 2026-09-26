@@ -118,14 +118,13 @@ export type PrefetchProgress = {
   queueLength: number;
   currentTask?: {
     emailId: string;
-    type: "analysis" | "sender-profile" | "agent-draft" | "archive-ready";
+    type: "analysis" | "classify" | "sender-profile" | "agent-draft";
   };
   processed: {
     analysis: number;
     senderProfile: number;
     draft: number;
     extensionEnrichment: number;
-    archiveReady?: number;
   };
   agentDrafts?: {
     queued: number;
@@ -180,9 +179,6 @@ export type UndoActionItem = {
   // For label-based actions (mark-unread, star, unstar):
   // Previous labels per email ID for restoration on undo
   previousLabels?: Record<string, string[]>;
-  // For archive actions from archive-ready view:
-  // Thread IDs to remove from archive-ready set on execute
-  archiveReadyThreadIds?: string[];
   // For snooze undo: thread IDs to unsnooze
   snoozedThreadIds?: string[];
   // For block: the bare sender email that was blocked. The block IPC is
@@ -273,10 +269,6 @@ interface AppState {
 
   // Keyboard binding preset
   keyboardBindings: "superhuman" | "gmail";
-
-  // Archive-ready state
-  archiveReadyThreadIds: Set<string>;
-  archiveReadyReasons: Map<string, string>;
 
   // Recently replied state — threads keep their position for a grace period after replying
   recentlyRepliedThreadIds: Map<string, number>; // threadId -> timestamp of reply
@@ -456,11 +448,6 @@ interface AppState {
   // Inbox density actions
   setInboxDensity: (density: InboxDensity) => void;
   setKeyboardBindings: (bindings: "superhuman" | "gmail") => void;
-
-  // Archive-ready actions
-  setArchiveReadyThreads: (items: { threadId: string; reason: string }[]) => void;
-  removeArchiveReadyThread: (threadId: string) => void;
-  clearArchiveReadyThreads: () => void;
 
   // Recently replied actions
   addRecentlyRepliedThread: (threadId: string) => void;
@@ -670,10 +657,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Keyboard binding preset
   keyboardBindings: "superhuman",
-
-  // Archive-ready state
-  archiveReadyThreadIds: new Set(),
-  archiveReadyReasons: new Map(),
 
   // Recently replied state
   recentlyRepliedThreadIds: new Map(),
@@ -1052,12 +1035,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Reset account-scoped and conditionally-rendered splits. Only preserve
     // virtual splits that are always visible regardless of account data.
     // Default to __priority__ when resetting (matches main's convention).
-    const ALWAYS_VISIBLE_SPLITS = new Set([
-      "__priority__",
-      "__other__",
-      "__archive-ready__",
-      "__sent__",
-    ]);
+    const ALWAYS_VISIBLE_SPLITS = new Set(["__priority__", "__other__", "__sent__"]);
     const { currentSplitId } = get();
     const nextSplitId =
       currentSplitId !== null && !ALWAYS_VISIBLE_SPLITS.has(currentSplitId)
@@ -1282,28 +1260,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setInboxDensity: (density) => set({ inboxDensity: density }),
   setKeyboardBindings: (bindings) => set({ keyboardBindings: bindings }),
 
-  // Archive-ready actions
-  setArchiveReadyThreads: (items) =>
-    set(() => {
-      const newIds = new Set<string>();
-      const newReasons = new Map<string, string>();
-      for (const item of items) {
-        newIds.add(item.threadId);
-        newReasons.set(item.threadId, item.reason);
-      }
-      return { archiveReadyThreadIds: newIds, archiveReadyReasons: newReasons };
-    }),
-  removeArchiveReadyThread: (threadId) =>
-    set((state) => {
-      const newIds = new Set(state.archiveReadyThreadIds);
-      newIds.delete(threadId);
-      const newReasons = new Map(state.archiveReadyReasons);
-      newReasons.delete(threadId);
-      return { archiveReadyThreadIds: newIds, archiveReadyReasons: newReasons };
-    }),
-  clearArchiveReadyThreads: () =>
-    set({ archiveReadyThreadIds: new Set(), archiveReadyReasons: new Map() }),
-
   // Recently replied actions
   addRecentlyRepliedThread: (threadId) =>
     set((state) => {
@@ -1434,10 +1390,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           emails: [...existing.emails, ...item.emails],
           threadCount: existing.threadCount + item.threadCount,
           scheduledAt: Date.now(),
-          archiveReadyThreadIds:
-            existing.archiveReadyThreadIds || item.archiveReadyThreadIds
-              ? [...(existing.archiveReadyThreadIds || []), ...(item.archiveReadyThreadIds || [])]
-              : undefined,
           previousLabels:
             existing.previousLabels || item.previousLabels
               ? { ...(existing.previousLabels || {}), ...(item.previousLabels || {}) }
@@ -2227,7 +2179,7 @@ const categorizeThreads = memoizeLast(
 
     // Categorize active threads (not snoozed)
     // Threads where the user already replied (or sent) go straight to "skipped" —
-    // they stay there until a new received email arrives or archive-ready re-analysis runs.
+    // they stay there until a new received email arrives.
     // Exception: threads within the reply grace period keep their current position.
     const needsReply = activeThreads.filter(
       (t) => t.analysis?.needsReply && t.draft?.status !== "created" && !effectiveUserReplied(t),
@@ -2274,7 +2226,6 @@ export function useSplitFilteredThreads() {
   const currentAccountId = useAppStore((state) => state.currentAccountId);
   const accounts = useAppStore((state) => state.accounts);
   const currentSplitId = useAppStore((state) => state.currentSplitId);
-  const archiveReadyThreadIds = useAppStore((state) => state.archiveReadyThreadIds);
   const recentlyUnsnoozedThreadIds = useAppStore((state) => state.recentlyUnsnoozedThreadIds);
   const unsnoozedReturnTimes = useAppStore((state) => state.unsnoozedReturnTimes);
   const sentEmails = useAppStore((state) => state.sentEmails);
@@ -2285,7 +2236,6 @@ export function useSplitFilteredThreads() {
     currentAccountId,
     accounts,
     currentSplitId,
-    archiveReadyThreadIds,
     recentlyUnsnoozedThreadIds,
     unsnoozedReturnTimes,
     sentEmails,
@@ -2299,7 +2249,6 @@ export const selectSplitFilteredThreads = memoizeLast(
     currentAccountId: AppState["currentAccountId"],
     accounts: AppState["accounts"],
     currentSplitId: AppState["currentSplitId"],
-    archiveReadyThreadIds: AppState["archiveReadyThreadIds"],
     recentlyUnsnoozedThreadIds: AppState["recentlyUnsnoozedThreadIds"],
     unsnoozedReturnTimes: AppState["unsnoozedReturnTimes"],
     sentEmails: AppState["sentEmails"],
@@ -2363,31 +2312,6 @@ export const selectSplitFilteredThreads = memoizeLast(
         skipped: [],
         skippedCount: 0,
         unanalyzed: [],
-        snoozed: baseResult.snoozed,
-        snoozedCount: baseResult.snoozedCount,
-      };
-    }
-
-    // Handle archive-ready virtual split
-    // Archive Ready is a strict subset of the "All" inbox — exclude threads
-    // that belong to exclusive splits so they only appear in their own tab.
-    if (currentSplitId === "__archive-ready__") {
-      const filterByArchiveReady = (threads: EmailThread[]) =>
-        excludeExclusive(threads).filter((t) => archiveReadyThreadIds.has(t.threadId));
-
-      const threads = filterByArchiveReady(baseResult.threads);
-      const needsReply = filterByArchiveReady(baseResult.needsReply);
-      const done = filterByArchiveReady(baseResult.done);
-      const skipped = filterByArchiveReady(baseResult.skipped);
-      const unanalyzed = filterByArchiveReady(baseResult.unanalyzed);
-
-      return {
-        threads,
-        needsReply,
-        done,
-        skipped,
-        skippedCount: skipped.length,
-        unanalyzed,
         snoozed: baseResult.snoozed,
         snoozedCount: baseResult.snoozedCount,
       };
