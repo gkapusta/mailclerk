@@ -474,6 +474,27 @@ export const NUMBERED_MIGRATIONS: Migration[] = [
       db.exec("DROP TABLE IF EXISTS archive_ready");
     },
   },
+  {
+    version: 12,
+    name: "reanalyze_llm_needs_reply",
+    up: (db) => {
+      // Needs-reply used to include tasks. Drop inbox "yes" analyses made by
+      // Jev or the fallback model under that definition, so the narrower one
+      // re-decides them; prefetch re-analyzes rows that are missing.
+      const analysesExist = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'analyses'").get();
+      if (!analysesExist) return;
+      db.exec(`DELETE FROM analyses
+        WHERE needs_reply = 1
+          AND (
+            reason LIKE 'Jev: needs a reply%'
+            OR reason LIKE '%[Jev unsure:%'
+            OR reason LIKE '%[Jev unavailable]%'
+          )
+          AND email_id IN (
+            SELECT id FROM emails WHERE label_ids IS NULL OR label_ids LIKE '%"INBOX"%'
+          )`);
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

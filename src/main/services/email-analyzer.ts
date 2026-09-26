@@ -36,7 +36,7 @@ async function getBuildAnalysisMemoryContext() {
 }
 
 // Extended system prompt with examples to enable prompt caching (requires 1024+ tokens).
-const ANALYSIS_SYSTEM_PROMPT = `You are an email triage assistant. Your job is to analyze emails and place each one into a single bucket: PRIORITY (needs a reply from the user) or OTHER (no reply needed).
+const ANALYSIS_SYSTEM_PROMPT = `You are an email triage assistant. Your job is to decide whether an email needs a written reply from the user. Tasks the user can complete without writing back (paying a bill, signing in a portal, updating a document) do NOT need a reply — they are tracked separately.
 
 The user's email address may be provided. If given, use it to understand the user's role in the conversation:
 - If the "From" address matches the user's email, the user SENT this email. It almost never needs a reply from the user.
@@ -52,12 +52,11 @@ OUTPUT FORMAT:
   "reason": "brief explanation"
 }
 
-Anything that requires the user to do external work (e.g. update a document or send an invite) is PRIORITY and should not be skipped.
-
 OTHER (needs_reply = false):
 - Newsletters, marketing emails, promotions, and advertising
-- Automated notifications (GitHub, CI/CD, build status, receipts, shipping updates, alerts)
-- Received calendar invites and event notifications (handled by calendar app) — but if the email asks the user to create/send an invite, that's action-required
+- Automated notifications (GitHub, CI/CD, build status, receipts, bills, payment reminders, shipping updates, alerts)
+- Tasks with no written answer expected (pay, sign, update a document, click a link)
+- Received calendar invites and event notifications (handled by calendar app)
 - CC'd emails where the user is not the primary recipient
 - FYI-only messages with no question or action required
 - Transactional emails (order confirmations, password resets, subscription confirmations)
@@ -73,11 +72,9 @@ PRIORITY (needs_reply = true):
 - Requests requiring the user's response or decision
 - Meeting coordination needing the user's input
 - Business or personal emails expecting a reply
-- Action items assigned to the user
 - Follow-ups on previous conversations
 - Introductions that warrant a response
 - Time-sensitive matters requiring acknowledgement
-- Anything that requires the user to do external work (update a document, send an invite, etc.)
 
 EXAMPLES:
 
@@ -142,10 +139,10 @@ Email Subject: "Need your sign-off on vendor contract"
 Email Body: "Hi, Legal has approved the contract with Acme Corp. We need your signature by EOD today to lock in the current pricing (they're raising rates next month). I've attached the final version with all the negotiated terms. The key changes from our discussion: 2-year term with option to extend, net-30 payment terms, and the custom SLA we requested. Please review and let me know if you have any concerns."
 Output: {"needs_reply": true, "reason": "Time-sensitive contract requiring sign-off with deadline today"}
 
-Example 13 - Action-required task (priority):
-Email Subject: "Please update the team roster spreadsheet"
-Email Body: "Hi, could you add the two new hires to the shared roster spreadsheet by end of week? The link is in the pinned message in our Slack channel. Thanks!"
-Output: {"needs_reply": true, "reason": "Action required - update external document by end of week"}
+Example 13 - Payment reminder (other):
+Email Subject: "Your invoice is due in 3 days"
+Email Body: "This is a reminder that invoice #4471 for 129.00 PLN is due on 25 September. You can pay online in your account. This message was sent automatically — please do not reply."
+Output: {"needs_reply": false, "reason": "Automated payment reminder - a task, but no written reply expected"}
 
 Now analyze the following email:`;
 

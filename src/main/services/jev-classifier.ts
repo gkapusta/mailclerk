@@ -226,19 +226,19 @@ export function headerContainsAddress(header: string | undefined, address: strin
 export const NEEDS_REPLY_QUESTION: NoulQuestion = {
   type: "noul",
   instructions:
-    "Does `message` ask the user (the person at `user_email`) to reply, answer a question, make a decision, or do a task?",
+    "Does the sender of `message` expect the user (the person at `user_email`) to write a reply?",
   criteria: {
     true: [
       "A question addressed to the user",
-      "A request for the user's decision, approval, input, or response",
+      "A request for the user's decision, approval, input, or response by reply",
       "Meeting or scheduling coordination that needs the user's input",
-      "A task assigned to the user, including work outside email (update a document, send an invite)",
       "A personal or business message where the sender expects the user to write back",
       "An introduction that warrants a response",
     ],
     false: [
+      "A task the user can do without writing back: pay a bill, sign in a portal, update a document, click a link",
       "Newsletters, marketing, promotions, or mailing list digests",
-      "Automated notifications: CI, GitHub, alerts, receipts, shipping, password resets, calendar invites",
+      "Automated notifications: CI, GitHub, alerts, receipts, bills, payment reminders, shipping, password resets, calendar invites",
       "FYI or announcements with nothing asked of the user",
       "A reply that only answers a question the user asked earlier",
       "Out-of-office or other auto-replies",

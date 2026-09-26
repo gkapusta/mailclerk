@@ -182,17 +182,16 @@ export type ProcessingResult = z.infer<typeof ProcessingResultSchema>;
 // The JSON output format is appended automatically by EmailAnalyzer.
 export const DEFAULT_ANALYSIS_PROMPT = `Analyze this email and decide if it requires a reply from me.
 
-NEEDS REPLY (Priority):
+NEEDS REPLY — the sender expects me to write back:
 - Direct questions addressed to me
-- Requests requiring my response or decision
+- Requests for my response, decision or approval by reply
 - Meeting coordination needing my input
 - Business/personal emails expecting a reply
-- Action items assigned to me
-- Anything that requires me to do external work (update a doc, send an invite, etc.)
 
-OTHER (no reply needed):
+NO REPLY NEEDED:
+- Tasks I can do without writing back (pay a bill, sign in a portal, update a doc) — the Action Required label covers these
 - Newsletters, marketing, promotions
-- Automated notifications (GitHub, CI/CD, receipts, shipping, alerts)
+- Automated notifications (GitHub, CI/CD, receipts, bills, payment reminders, shipping, alerts)
 - Calendar invites (handled by calendar app)
 - CC'd emails where I'm not the primary recipient
 - FYI-only messages with no question or action

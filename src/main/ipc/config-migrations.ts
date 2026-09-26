@@ -1,4 +1,9 @@
-import { LlmProviderSchema, type Config, type LlmProvider } from "../../shared/types";
+import {
+  DEFAULT_ANALYSIS_PROMPT,
+  LlmProviderSchema,
+  type Config,
+  type LlmProvider,
+} from "../../shared/types";
 
 /** Keys of backends this fork removed. */
 const REMOVED_KEYS = [
@@ -33,5 +38,42 @@ export function migrateConfigToV4(config: Config): Config {
     featureProviders,
     senderLookupProvider: config.senderLookupProvider === "exa" ? "exa" : "llm",
     configVersion: 4,
+  };
+}
+
+/** The default analysis prompt before v5, which counted any task as "needs reply". */
+const V4_DEFAULT_ANALYSIS_PROMPT = `Analyze this email and decide if it requires a reply from me.
+
+NEEDS REPLY (Priority):
+- Direct questions addressed to me
+- Requests requiring my response or decision
+- Meeting coordination needing my input
+- Business/personal emails expecting a reply
+- Action items assigned to me
+- Anything that requires me to do external work (update a doc, send an invite, etc.)
+
+OTHER (no reply needed):
+- Newsletters, marketing, promotions
+- Automated notifications (GitHub, CI/CD, receipts, shipping, alerts)
+- Calendar invites (handled by calendar app)
+- CC'd emails where I'm not the primary recipient
+- FYI-only messages with no question or action
+- Transactional emails (order confirmations, password resets, etc.)
+- Social media notifications
+- Mailing list digests`;
+
+/**
+ * v5: needs-reply now means "the sender expects a written reply"; tasks are the
+ * Action Required label. A stored copy of the old default prompt would read as
+ * a customization (and be sent to Jev as extra rules), so replace it.
+ */
+export function migrateConfigToV5(config: Config): Config {
+  return {
+    ...config,
+    analysisPrompt:
+      config.analysisPrompt === V4_DEFAULT_ANALYSIS_PROMPT
+        ? DEFAULT_ANALYSIS_PROMPT
+        : config.analysisPrompt,
+    configVersion: 5,
   };
 }

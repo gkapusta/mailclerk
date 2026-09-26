@@ -24,7 +24,7 @@ import {
   codexModelForTier,
   resolveModelId,
 } from "../../shared/types";
-import { migrateConfigToV4 } from "./config-migrations";
+import { migrateConfigToV4, migrateConfigToV5 } from "./config-migrations";
 import { jevSettingsFrom } from "../services/jev-classifier";
 import type { TriageOptions } from "../services/email-analyzer";
 import { resetAnalyzer } from "./analysis.ipc";
@@ -79,7 +79,7 @@ function getStore(): Store<{ config: Config }> {
           // Keep in sync with the latest migration version in getConfig() so a
           // fresh install starts current and doesn't trigger a no-op migration
           // write on first load.
-          configVersion: 4,
+          configVersion: 5,
         },
       },
     });
@@ -88,7 +88,7 @@ function getStore(): Store<{ config: Config }> {
 }
 
 export function getConfig(): Config {
-  const config = getStore().get("config");
+  let config = getStore().get("config");
 
   // Migrate removed density values to "compact"
   if (config.inboxDensity && !["default", "compact"].includes(config.inboxDensity)) {
@@ -111,9 +111,13 @@ export function getConfig(): Config {
   }
 
   if ((config.configVersion ?? 0) < 4) {
-    const migrated = migrateConfigToV4(config);
-    getStore().set("config", migrated);
-    return migrated;
+    config = migrateConfigToV4(config);
+    getStore().set("config", config);
+  }
+
+  if ((config.configVersion ?? 0) < 5) {
+    config = migrateConfigToV5(config);
+    getStore().set("config", config);
   }
 
   return config;
