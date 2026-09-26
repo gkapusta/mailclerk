@@ -867,8 +867,9 @@ export type Snippet = z.infer<typeof SnippetSchema>;
 // - "subject": matches subject line (supports wildcards)
 // - "label": matches Gmail label ID exactly
 // - "auto_label": matches an auto label id (e.g. "newsletter")
+// - "needs_reply": matches emails showing the Reply pill (value unused)
 export const SplitConditionSchema = z.object({
-  type: z.enum(["from", "to", "subject", "label", "has_attachment", "auto_label"]),
+  type: z.enum(["from", "to", "subject", "label", "has_attachment", "auto_label", "needs_reply"]),
   value: z.string(),
   negate: z.boolean().optional(),
 });

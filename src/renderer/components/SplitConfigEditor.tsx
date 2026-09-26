@@ -9,6 +9,7 @@ const CONDITION_TYPES = [
   { value: "label", label: "Label", placeholder: "e.g., STARRED, IMPORTANT" },
   { value: "has_attachment", label: "Attachment", placeholder: "e.g., *.ics, *.pdf" },
   { value: "auto_label", label: "Auto label", placeholder: "" },
+  { value: "needs_reply", label: "Needs reply", placeholder: "" },
 ] as const;
 
 interface ConditionEditorProps {
@@ -28,13 +29,16 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
         onChange={(e) => {
           const type = SplitConditionSchema.shape.type.safeParse(e.target.value);
           if (!type.success) return;
-          // A free-text value is meaningless as a label id (and vice versa).
+          // A free-text value is meaningless as a label id (and vice versa);
+          // needs_reply has no value but splits require a non-empty one.
           const value =
-            type.data === "auto_label"
-              ? (labelDefinitions[0]?.id ?? "")
-              : condition.type === "auto_label"
-                ? ""
-                : condition.value;
+            type.data === "needs_reply"
+              ? "yes"
+              : type.data === "auto_label"
+                ? (labelDefinitions[0]?.id ?? "")
+                : condition.type === "auto_label" || condition.type === "needs_reply"
+                  ? ""
+                  : condition.value;
           onChange({ ...condition, type: type.data, value });
         }}
         aria-label="Condition type"
@@ -57,7 +61,11 @@ function ConditionEditor({ condition, onChange, onRemove }: ConditionEditorProps
         NOT
       </label>
 
-      {condition.type === "auto_label" ? (
+      {condition.type === "needs_reply" ? (
+        <span className="flex-1 text-sm text-gray-500 dark:text-gray-400">
+          Emails showing the Reply pill
+        </span>
+      ) : condition.type === "auto_label" ? (
         <select
           value={condition.value}
           onChange={(e) => onChange({ ...condition, value: e.target.value })}

@@ -60,6 +60,12 @@ export function evaluateCondition(
       matches = email.analysis?.classification?.labels.includes(condition.value) ?? false;
       break;
     }
+    case "needs_reply": {
+      // Same rule as the Reply pill. Splits see the thread's latest email, so a
+      // thread the user already answered drops out (their sent reply is latest).
+      matches = email.analysis?.needsReply === true && email.draft?.status !== "created";
+      break;
+    }
   }
   return condition.negate ? !matches : matches;
 }
@@ -118,7 +124,8 @@ function evaluateConditionForDraft(
       // Drafts don't track attachments in LocalDraft
       break;
     case "auto_label":
-      // Drafts aren't labeled
+    case "needs_reply":
+      // Drafts aren't analyzed
       break;
   }
   return condition.negate ? !matches : matches;

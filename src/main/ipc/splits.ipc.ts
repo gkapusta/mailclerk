@@ -24,13 +24,18 @@ function getStore(): Store<SplitsStore> {
 
 function getSplits(): InboxSplit[] {
   const stored = getStore().get("splits");
-  // Condition type "category" became "auto_label" when categories turned into
-  // auto labels (same ids). Rewrite once so validation accepts stored splits.
+  // Categories turned into auto labels (same ids), except Needs Reply, which
+  // became the needs-reply signal. Rewrite stored conditions once.
   let migrated = false;
   const splits = stored.map((split) => ({
     ...split,
     conditions: split.conditions.map((c) => {
-      if ((c.type as string) !== "category") return c;
+      const type: string = c.type;
+      if ((type === "category" || type === "auto_label") && c.value === "needs_reply") {
+        migrated = true;
+        return { ...c, type: "needs_reply" as const, value: "yes" };
+      }
+      if (type !== "category") return c;
       migrated = true;
       return { ...c, type: "auto_label" as const };
     }),
