@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useAppStore, useSplitFilteredThreads } from "../store";
 import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
 import { threadQueryOptions } from "../utils/thread-query";
 import DOMPurify from "dompurify";
 import {
@@ -38,6 +39,8 @@ import { FromSelector } from "./FromSelector";
 import { CrossAccountFromSelector } from "./CrossAccountFromSelector";
 import { draftBodyToHtml } from "../../shared/draft-utils";
 import { AnalysisPrioritySection } from "./AnalysisPrioritySection";
+import { detectUnsubscribeUrl, unsubscribeFromThread } from "../utils/unsubscribe";
+import { reminderKey, useReminders } from "../hooks/useReminders";
 
 declare global {
   interface Window {
@@ -459,28 +462,10 @@ function detectTrackingNumbers(bodies: string[]): TrackingInfo[] {
   return results;
 }
 
-// ===== Unsubscribe Link Detection =====
-
-function detectUnsubscribeUrl(bodies: string[]): string | null {
-  // Search from latest email backwards (most recent unsubscribe link is most relevant)
-  for (let i = bodies.length - 1; i >= 0; i--) {
-    const body = bodies[i];
-
-    // Match <a> tags where href or link text contains "unsubscribe"
-    const linkRegex = /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let match;
-    while ((match = linkRegex.exec(body)) !== null) {
-      const href = match[1];
-      const text = match[2].replace(/<[^>]*>/g, "");
-      if (/unsubscribe/i.test(href) || /unsubscribe/i.test(text)) {
-        if (href.startsWith("http://") || href.startsWith("https://")) {
-          return href;
-        }
-      }
-    }
-  }
-  return null;
-}
+const ThreadSummaryResponseSchema = z.object({
+  success: z.boolean(),
+  data: z.string().nullable().optional(),
+});
 
 /**
  * Renders an address list (From, To, Cc, Bcc) with Superhuman-style name display.
@@ -1996,6 +1981,8 @@ function InlineReply({
             activeSignatureId={form.activeSignatureId}
             onSignatureChange={form.setActiveSignatureId}
             availableSignatures={form.availableSignatures}
+            remindAt={form.remindAt}
+            onRemindAtChange={form.setRemindAt}
           />
         </div>
       </div>
@@ -2346,6 +2333,8 @@ function NewEmailCompose({
               activeSignatureId={form.activeSignatureId}
               onSignatureChange={form.setActiveSignatureId}
               availableSignatures={form.availableSignatures}
+              remindAt={form.remindAt}
+              onRemindAtChange={form.setRemindAt}
             />
           </div>
         </div>
@@ -2749,6 +2738,26 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   const unsubscribeUrl = useMemo(() => {
     return detectUnsubscribeUrl(threadEmails.map((e) => e.body ?? "").filter(Boolean));
   }, [threadEmails]);
+
+  // Keyed by the newest email, so a new message fetches a fresh summary.
+  const { data: threadSummary } = useQuery({
+    queryKey: ["thread-summary", threadAccountId, latestEmail?.threadId, latestEmail?.id],
+    queryFn: async () => {
+      if (!threadAccountId || !latestEmail) return null;
+      const response = ThreadSummaryResponseSchema.parse(
+        await window.api.analysis.threadSummary(threadAccountId, latestEmail.threadId),
+      );
+      return response.success ? (response.data ?? null) : null;
+    },
+    enabled: Boolean(threadAccountId && latestEmail),
+    staleTime: Infinity,
+  });
+
+  const reminders = useReminders();
+  const reminder =
+    threadAccountId && latestEmail
+      ? reminders.get(reminderKey(threadAccountId, latestEmail.threadId))
+      : undefined;
 
   // Save any in-progress reply content as a draft for the current thread.
   // Called when switching threads or when the component unmounts.
@@ -3639,6 +3648,33 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
           </div>
         </div>
 
+        {/* One-line AI summary */}
+        {threadSummary && (
+          <div className="px-6 py-2 border-b border-gray-100 dark:border-gray-700/50 flex items-start gap-2 text-sm text-gray-600 dark:text-gray-300">
+            <span className="text-purple-500 dark:text-purple-400 flex-shrink-0" aria-hidden>
+              ✦
+            </span>
+            <span>{threadSummary}</span>
+          </div>
+        )}
+
+        {/* "Remind me if no reply" banner */}
+        {reminder && threadAccountId && (
+          <div className="px-6 py-2.5 border-b border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 flex items-center justify-between">
+            <span className="text-sm text-amber-700 dark:text-amber-300">
+              {reminder.firedAt
+                ? `No reply yet: reminder set ${formatSnoozeTime(reminder.createdAt)}`
+                : `Reminder if no reply by ${formatSnoozeTime(reminder.remindAt)}`}
+            </span>
+            <button
+              onClick={() => window.api.reminders.cancel(threadAccountId, latestEmail.threadId)}
+              className="text-xs text-amber-600 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-200 font-medium"
+            >
+              {reminder.firedAt ? "Dismiss" : "Cancel reminder"}
+            </button>
+          </div>
+        )}
+
         {/* Snooze banner */}
         {snoozedThreads.has(latestEmail.threadId) &&
           threadAccountId &&
@@ -3700,9 +3736,9 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
             ))}
             {unsubscribeUrl && (
               <button
-                onClick={() => window.open(unsubscribeUrl!, "_blank")}
+                onClick={() => unsubscribeFromThread(threadEmails)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-full transition-colors"
-                title="Unsubscribe from this mailing list"
+                title="Unsubscribe from this mailing list (⌘U)"
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path

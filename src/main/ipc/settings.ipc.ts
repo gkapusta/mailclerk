@@ -17,6 +17,7 @@ import {
   DEFAULT_AGENT_DRAFTER_PROMPT,
   DEFAULT_MODEL_CONFIG,
   DEFAULT_FEATURE_PROVIDERS,
+  DEFAULT_OPENROUTER_FEATURE_MODELS,
   DEFAULT_CLASSIFIER_CONFIG,
   DEFAULT_LABELS,
   type LabelDefinition,
@@ -150,7 +151,9 @@ export function getFeatureModelConfig(
   tier?: ModelTier,
 ): { provider: LlmProvider; model: string } {
   const provider = getFeatureProvider(feature);
-  const override = tier ? undefined : getConfig().featureModels?.[feature];
+  const override = tier
+    ? undefined
+    : (getConfig().featureModels?.[feature] ?? DEFAULT_OPENROUTER_FEATURE_MODELS[feature]);
   return { provider, model: resolveModelId(provider, tier ?? getModelConfig()[feature], override) };
 }
 

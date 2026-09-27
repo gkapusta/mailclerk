@@ -32,6 +32,8 @@ const api = {
   analysis: {
     analyze: (emailId: string): Promise<unknown> =>
       ipcRenderer.invoke("analysis:analyze", { emailId }),
+    threadSummary: (accountId: string, threadId: string): Promise<unknown> =>
+      ipcRenderer.invoke("analysis:thread-summary", { accountId, threadId }),
     analyzeBatch: (emailIds: string[]): Promise<unknown> =>
       ipcRenderer.invoke("analysis:analyze-batch", { emailIds }),
     setLabels: (emailId: string, labels: string[]): Promise<unknown> =>
@@ -178,6 +180,9 @@ const api = {
 
     search: (query: string, accountId: string, maxResults?: number): Promise<unknown> =>
       ipcRenderer.invoke("emails:search", { query, accountId, maxResults }),
+
+    unsubscribe: (accountId: string, emailId: string): Promise<unknown> =>
+      ipcRenderer.invoke("emails:unsubscribe", { accountId, emailId }),
 
     searchRemote: (
       query: string,
@@ -662,6 +667,17 @@ const api = {
   },
 
   // Snooze operations
+  reminders: {
+    list: (): Promise<unknown> => ipcRenderer.invoke("reminders:list"),
+    cancel: (accountId: string, threadId: string): Promise<unknown> =>
+      ipcRenderer.invoke("reminders:cancel", { accountId, threadId }),
+    onChanged: (callback: () => void): (() => void) => {
+      const handler = () => callback();
+      ipcRenderer.on("reminders:changed", handler);
+      return () => ipcRenderer.removeListener("reminders:changed", handler);
+    },
+  },
+
   snooze: {
     snooze: (
       emailId: string,

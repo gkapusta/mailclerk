@@ -502,6 +502,44 @@ export const NUMBERED_MIGRATIONS: Migration[] = [
       db.exec("DROP TABLE IF EXISTS blocked_senders");
     },
   },
+  {
+    version: 14,
+    name: "add_thread_summaries",
+    up: (db) => {
+      // One-line AI summary per thread; stale once the thread's newest email changes.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS thread_summaries (
+          account_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          latest_email_id TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (account_id, thread_id)
+        )
+      `);
+    },
+  },
+  {
+    version: 15,
+    name: "add_follow_up_reminders",
+    up: (db) => {
+      // "Remind me if no reply": one reminder per thread. fired_at is set when
+      // the thread was moved back to the inbox for lack of a reply.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS follow_up_reminders (
+          account_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          remind_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          fired_at INTEGER,
+          PRIMARY KEY (account_id, thread_id)
+        )
+      `);
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_follow_up_reminders_due ON follow_up_reminders(remind_at)",
+      );
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

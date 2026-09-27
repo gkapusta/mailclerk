@@ -53,6 +53,8 @@ export interface ComposeSendOptions {
   recipientNames?: Record<string, string>;
   /** True when this is a forward, so reply-specific side effects are skipped */
   isForward?: boolean;
+  /** "Remind me if no reply" time (ms) */
+  remindAt?: number;
 }
 
 export interface UseComposeFormOptions {
@@ -209,6 +211,7 @@ export function useComposeForm({
   // --- Send state ---
   const [isSending, setIsSending] = useState(false);
   const [isScheduling, setIsScheduling] = useState(false);
+  const [remindAt, setRemindAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // --- Attachments ---
@@ -353,6 +356,7 @@ export function useComposeForm({
       attachments: sendAttachments,
       recipientNames,
       isForward: isForward || undefined,
+      remindAt: remindAt ?? undefined,
     };
   }, [
     accountId,
@@ -368,6 +372,7 @@ export function useComposeForm({
     isForward,
     composeAttachments,
     nameMap,
+    remindAt,
   ]);
 
   // --- Send ---
@@ -516,6 +521,8 @@ export function useComposeForm({
     // Send state
     isSending,
     isScheduling,
+    remindAt,
+    setRemindAt,
     error,
     setError,
     send,

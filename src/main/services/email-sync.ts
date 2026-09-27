@@ -14,6 +14,7 @@ import {
 import { cleanupStaleDraftsForThread, deleteGmailDraftById } from "./gmail-draft-sync";
 import { prefetchService } from "./prefetch-service";
 import { snoozeService } from "./snooze-service";
+import { reminderService } from "./reminder-service";
 import { networkMonitor } from "./network-monitor";
 // Background sync disabled - was causing memory issues
 // import { backgroundSyncService } from "./background-sync";
@@ -285,6 +286,31 @@ class EmailSyncService {
    */
   onNewEmailsReceived(callback: (accountId: string, emails: DashboardEmail[]) => void): void {
     this.onNewEmails = callback;
+  }
+
+  /**
+   * Fetch messages whose labels this app just changed in Gmail (e.g. a thread
+   * moved back to the inbox), save them and push them to the renderer. Skips
+   * the new-activity side effects of incremental sync (prefetch, draft
+   * cleanup): nothing new arrived. Emits label updates too, since the
+   * renderer ignores re-sent emails it already holds.
+   */
+  async ingestMessages(accountId: string, messageIds: string[]): Promise<void> {
+    const client = this.getClientForAccount(accountId);
+    if (!client) throw new Error(`No Gmail client for account ${accountId}`);
+    const emails: DashboardEmail[] = [];
+    for (const id of messageIds) {
+      const email = await client.readEmail(id);
+      if (!email) continue;
+      saveEmail(email, accountId);
+      emails.push({ ...email, accountId, analysis: undefined, draft: undefined });
+    }
+    if (emails.length === 0) return;
+    this.onNewEmails?.(accountId, emails);
+    this.onEmailsUpdated?.(
+      accountId,
+      emails.map((e) => ({ emailId: e.id, labelIds: e.labelIds ?? [] })),
+    );
   }
 
   /**
@@ -919,6 +945,9 @@ class EmailSyncService {
         // Unsnooze any threads that received replies
         const threadIds = [...new Set(newEmails.map((e) => e.threadId))];
         snoozeService.unsnoozeForReplies(threadIds, accountId);
+        reminderService.clearForReplies(accountId, [
+          ...new Set(newEmails.filter((e) => !e.labelIds?.includes("SENT")).map((e) => e.threadId)),
+        ]);
 
         // Queue new emails for prefetching (analysis, sender profiles, drafts)
         prefetchService

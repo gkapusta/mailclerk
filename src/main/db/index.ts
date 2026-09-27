@@ -16,6 +16,7 @@ import type {
   DraftMemory,
   SendAsAlias,
   Classification,
+  FollowUpReminder,
 } from "../../shared/types";
 import { ClassificationSchema } from "../../shared/types";
 import { createLogger } from "../services/logger";
@@ -1831,6 +1832,102 @@ export function getSenderProfiles(): SenderProfile[] {
     title: row.title || undefined,
     lookupAt: row.lookupAt,
   }));
+}
+
+// ============================================
+// Thread summaries
+// ============================================
+
+export function getThreadSummary(
+  accountId: string,
+  threadId: string,
+): { latestEmailId: string; summary: string } | null {
+  const row = getDatabase()
+    .prepare(
+      `SELECT latest_email_id as latestEmailId, summary FROM thread_summaries
+       WHERE account_id = ? AND thread_id = ?`,
+    )
+    .get(accountId, threadId) as { latestEmailId: string; summary: string } | undefined;
+  return row ?? null;
+}
+
+export function saveThreadSummary(
+  accountId: string,
+  threadId: string,
+  latestEmailId: string,
+  summary: string,
+): void {
+  getDatabase()
+    .prepare(
+      `INSERT OR REPLACE INTO thread_summaries (account_id, thread_id, latest_email_id, summary, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(accountId, threadId, latestEmailId, summary, Date.now());
+}
+
+// ============================================
+// Follow-up reminders ("Remind me if no reply")
+// ============================================
+
+const REMINDER_COLUMNS = `account_id as accountId, thread_id as threadId, remind_at as remindAt,
+  created_at as createdAt, fired_at as firedAt`;
+
+/** Set (or replace) the reminder for a thread. */
+export function setFollowUpReminder(accountId: string, threadId: string, remindAt: number): void {
+  getDatabase()
+    .prepare(
+      `INSERT OR REPLACE INTO follow_up_reminders (account_id, thread_id, remind_at, created_at, fired_at)
+       VALUES (?, ?, ?, ?, NULL)`,
+    )
+    .run(accountId, threadId, remindAt, Date.now());
+}
+
+export function getDueFollowUpReminders(now: number): FollowUpReminder[] {
+  return getDatabase()
+    .prepare(
+      `SELECT ${REMINDER_COLUMNS} FROM follow_up_reminders
+       WHERE fired_at IS NULL AND remind_at <= ? ORDER BY remind_at`,
+    )
+    .all(now) as FollowUpReminder[];
+}
+
+export function getFollowUpReminders(): FollowUpReminder[] {
+  return getDatabase()
+    .prepare(`SELECT ${REMINDER_COLUMNS} FROM follow_up_reminders ORDER BY remind_at`)
+    .all() as FollowUpReminder[];
+}
+
+export function markFollowUpReminderFired(accountId: string, threadId: string): void {
+  getDatabase()
+    .prepare(`UPDATE follow_up_reminders SET fired_at = ? WHERE account_id = ? AND thread_id = ?`)
+    .run(Date.now(), accountId, threadId);
+}
+
+/** Returns how many reminders were deleted. */
+export function deleteFollowUpReminders(accountId: string, threadIds: string[]): number {
+  if (threadIds.length === 0) return 0;
+  const placeholders = threadIds.map(() => "?").join(",");
+  return getDatabase()
+    .prepare(
+      `DELETE FROM follow_up_reminders WHERE account_id = ? AND thread_id IN (${placeholders})`,
+    )
+    .run(accountId, ...threadIds).changes;
+}
+
+/** Fired reminders whose thread no longer has any inbox email (archived or deleted). */
+export function pruneFiredFollowUpReminders(): number {
+  return getDatabase()
+    .prepare(
+      `DELETE FROM follow_up_reminders
+       WHERE fired_at IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM emails e
+           WHERE e.account_id = follow_up_reminders.account_id
+             AND e.thread_id = follow_up_reminders.thread_id
+             AND (e.label_ids IS NULL OR e.label_ids LIKE '%"INBOX"%')
+         )`,
+    )
+    .run().changes;
 }
 
 // ============================================

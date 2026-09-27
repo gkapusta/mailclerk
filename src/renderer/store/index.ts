@@ -197,6 +197,8 @@ interface AppState {
   isLoading: boolean;
   isAnalyzing: boolean;
   error: string | null;
+  // Transient success/info message (e.g. "Unsubscribed"), shown as a toast.
+  notice: string | null;
   showSkipped: boolean;
   showSettings: boolean;
   settingsInitialTab: SettingsTab | undefined;
@@ -358,6 +360,7 @@ interface AppState {
   setLoading: (loading: boolean) => void;
   setAnalyzing: (analyzing: boolean) => void;
   setError: (error: string | null) => void;
+  setNotice: (notice: string | null) => void;
   setShowSkipped: (show: boolean) => void;
   setShowSettings: (show: boolean, initialTab?: SettingsTab) => void;
   updateEmail: (id: string, updates: Partial<DashboardEmail>) => void;
@@ -582,6 +585,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isLoading: false,
   isAnalyzing: false,
   error: null,
+  notice: null,
   showSkipped: false,
   showSettings: false,
   settingsInitialTab: undefined,
@@ -881,6 +885,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setLoading: (loading) => set({ isLoading: loading }),
   setAnalyzing: (analyzing) => set({ isAnalyzing: analyzing }),
   setError: (error) => set({ error }),
+  setNotice: (notice) => set({ notice }),
   setShowSkipped: (show) => set({ showSkipped: show }),
   setShowSettings: (show, initialTab) =>
     set({

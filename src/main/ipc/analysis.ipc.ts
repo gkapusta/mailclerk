@@ -10,6 +10,7 @@ import {
   clearInboxLabels,
 } from "../db";
 import { prefetchService } from "../services/prefetch-service";
+import { getThreadSummaryLine } from "../services/thread-summarizer";
 import { getConfig, getFeatureModelConfig, getTriageOptions } from "./settings.ipc";
 import {
   type Classification,
@@ -67,6 +68,25 @@ function getUserEmail(accountId?: string): string | undefined {
 }
 
 export function registerAnalysisIpc(): void {
+  // One-line thread summary (cached until the thread's newest email changes)
+  ipcMain.handle(
+    "analysis:thread-summary",
+    async (
+      _,
+      { accountId, threadId }: { accountId: string; threadId: string },
+    ): Promise<IpcResponse<string | null>> => {
+      try {
+        return { success: true, data: await getThreadSummaryLine(accountId, threadId) };
+      } catch (error) {
+        log.error({ err: error, thread_id: threadId }, "[Summary] Failed to summarize thread");
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Failed to summarize thread",
+        };
+      }
+    },
+  );
+
   // Analyze a single email
   ipcMain.handle(
     "analysis:analyze",

@@ -12,6 +12,7 @@ import {
   type ScheduledMessageRow,
 } from "../db";
 import { scheduledSendService } from "../services/scheduled-send-service";
+import { reminderService } from "../services/reminder-service";
 import { getEmailSyncService } from "./sync.ipc";
 import type {
   IpcResponse,
@@ -92,6 +93,11 @@ export function registerScheduledSendIpc(): void {
         const row = getScheduledMessage(id);
         if (!row) {
           return { success: false, error: "Failed to retrieve scheduled message" };
+        }
+
+        // A new thread has no id until it's sent, so only replies can carry a reminder.
+        if (options.remindAt && options.threadId) {
+          reminderService.set(options.accountId, options.threadId, options.remindAt);
         }
 
         // Broadcast stats update

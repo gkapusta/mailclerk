@@ -9,6 +9,7 @@ import {
   MODEL_TIERS,
   MODEL_TIER_LABELS,
   OPENROUTER_TIER_MODELS,
+  DEFAULT_OPENROUTER_FEATURE_MODELS,
   LlmProviderSchema,
   ModelTierSchema,
   SenderLookupProviderSchema,
@@ -43,6 +44,7 @@ const FEATURES: { key: Feature; label: string; description: string }[] = [
     description: "Background auto-drafts and “Regenerate draft”",
   },
   { key: "agentChat", label: "Agent Chat", description: "Interactive agent sidebar (⌘J)" },
+  { key: "summary", label: "Thread Summary", description: "One-line summary atop each thread" },
 ];
 
 /** Staged form state; saved in one settings:set call. */
@@ -438,7 +440,10 @@ export function AiSettingsSection({ config }: { config: Config }) {
                       onChange={(e) =>
                         update({ featureModels: { ...form.featureModels, [key]: e.target.value } })
                       }
-                      placeholder={OPENROUTER_TIER_MODELS[form.modelConfig[key]]}
+                      placeholder={
+                        DEFAULT_OPENROUTER_FEATURE_MODELS[key] ??
+                        OPENROUTER_TIER_MODELS[form.modelConfig[key]]
+                      }
                       className={`w-56 ${inputClass}`}
                     />
                   )}

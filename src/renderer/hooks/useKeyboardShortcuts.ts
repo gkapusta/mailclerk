@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useAppStore, useSplitFilteredThreads } from "../store";
 import { batchArchive, batchTrash, batchMarkUnread, batchToggleStar } from "./useBatchActions";
+import { unsubscribeFromThread } from "../utils/unsubscribe";
 import { markNavigationActive } from "./useSyncBuffer";
 import { mergeAndThreadSearchResults } from "../utils/searchResults";
 import { draftMatchesSplit } from "../utils/split-conditions";
@@ -276,6 +277,18 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       if ((e.metaKey || e.ctrlKey) && e.key === "a" && !activeSearchQuery) {
         e.preventDefault();
         state.selectAllThreads(visibleThreads.map((t) => t.threadId));
+        return;
+      }
+
+      // Cmd+U: one-key unsubscribe from the open thread's mailing list
+      if ((e.metaKey || e.ctrlKey) && e.key === "u" && selectedThreadId) {
+        e.preventDefault();
+        unsubscribeFromThread(state.emails.filter((m) => m.threadId === selectedThreadId)).catch(
+          (err: unknown) =>
+            state.setError(
+              `Unsubscribe failed: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+        );
         return;
       }
 
@@ -1162,6 +1175,7 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: isGmail ? "e / y" : "e", description: "Archive" },
       { key: "#", description: "Delete" },
       { key: "u", description: "Mark unread" },
+      { key: "⌘U", description: "Unsubscribe" },
       ...(isGmail ? [{ key: "Shift+I", description: "Mark as read" }] : []),
       { key: "s", description: "Star / unstar" },
       { key: "h", description: "Snooze" },

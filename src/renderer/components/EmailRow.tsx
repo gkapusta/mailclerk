@@ -3,6 +3,7 @@ import { LabelChips } from "./LabelChips";
 import type { InboxDensity, SnoozedEmail } from "../../shared/types";
 import type { EmailThread } from "../store";
 import { formatSnoozeTime } from "./SnoozeMenu";
+import { reminderKey, useReminders } from "../hooks/useReminders";
 
 interface EmailRowProps {
   thread: EmailThread;
@@ -104,6 +105,12 @@ function getPriorityLabel(thread: EmailThread): { text: string; className: strin
   return null;
 }
 
+// A "Remind me if no reply" reminder brought this thread back.
+const NO_REPLY_LABEL = {
+  text: "No reply",
+  className: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300",
+};
+
 // Memoized so that j/k navigation only re-renders the two rows whose
 // isSelected changed, not every row in the list.  The custom comparator
 // skips onClick/onCheckboxChange (always new arrow functions from the parent).
@@ -125,7 +132,11 @@ export const EmailRow = memo(
       : formatRelativeDate(thread.latestReceivedEmail.date);
     const rawSnippet = thread.latestEmail.snippet || "";
     const snippet = decodeHtmlEntities(rawSnippet);
-    const priorityLabel = getPriorityLabel(thread);
+    const reminders = useReminders();
+    const accountId = thread.latestEmail.accountId;
+    const noReplyReminder =
+      accountId && reminders.get(reminderKey(accountId, thread.threadId))?.firedAt != null;
+    const priorityLabel = noReplyReminder ? NO_REPLY_LABEL : getPriorityLabel(thread);
     // Fallback to "default" if stored density is unrecognized (e.g. removed "comfortable")
     const ds = densityStyles[density] ?? densityStyles.default;
 

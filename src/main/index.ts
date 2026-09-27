@@ -32,6 +32,7 @@ import { registerMemoryIpc } from "./ipc/memory.ipc";
 import { registerSplitsIpc } from "./ipc/splits.ipc";
 import { registerSnippetsIpc } from "./ipc/snippets.ipc";
 import { registerSnoozeIpc } from "./ipc/snooze.ipc";
+import { registerRemindersIpc } from "./ipc/reminders.ipc";
 import { registerScheduledSendIpc } from "./ipc/scheduled-send.ipc";
 import { registerCalendarIpc } from "./ipc/calendar.ipc";
 import { registerAttachmentsIpc } from "./ipc/attachments.ipc";
@@ -46,6 +47,7 @@ import { networkMonitor } from "./services/network-monitor";
 import { outboxService } from "./services/outbox-service";
 import { scheduledSendService } from "./services/scheduled-send-service";
 import { snoozeService } from "./services/snooze-service";
+import { reminderService } from "./services/reminder-service";
 import { calendarSyncService } from "./services/calendar-sync";
 import { emailSyncService } from "./services/email-sync";
 import * as webSearchExtension from "../extensions/mail-ext-web-search/src/index";
@@ -517,6 +519,7 @@ app.whenReady().then(async () => {
   registerSplitsIpc();
   registerSnippetsIpc();
   registerSnoozeIpc();
+  registerRemindersIpc();
   registerScheduledSendIpc();
   registerCalendarIpc();
   registerAttachmentsIpc();
@@ -603,6 +606,7 @@ app.on("before-quit", () => {
   // otherwise their timers fire after the DB is gone and crash.
   clearInterval(walCheckpointInterval);
   snoozeService.stop();
+  reminderService.stop();
   scheduledSendService.stop();
   emailSyncService.stopAllSync();
   calendarSyncService.stopSync();

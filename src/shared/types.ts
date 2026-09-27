@@ -400,6 +400,8 @@ export const ModelConfigSchema = z.object({
   // emails to extract a writing style) benefits from a more capable model
   // and runs rarely (once per recipient profile build, then cached).
   styleInference: ModelTierSchema.default("opus"),
+  // One-line thread summaries: many small calls, so fast and cheap.
+  summary: ModelTierSchema.default("haiku"),
 });
 
 export type ModelConfig = z.infer<typeof ModelConfigSchema>;
@@ -413,6 +415,7 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   agentDrafter: "sonnet",
   agentChat: "opus",
   styleInference: "opus",
+  summary: "haiku",
 };
 
 // AI backends. Every AI feature runs on exactly one of these.
@@ -441,6 +444,14 @@ export const OPENROUTER_TIER_MODELS: Record<ModelTier, string> = {
 
 // Claude Code accepts tier aliases and resolves them to the newest model the
 // subscription can use, so we don't pin ids that would go stale.
+/**
+ * OpenRouter model a feature uses unless the user overrides it. Summaries are
+ * many tiny calls: Gemini Flash-Lite answers in ~0.5s for a tenth of Haiku's price.
+ */
+export const DEFAULT_OPENROUTER_FEATURE_MODELS: Partial<Record<keyof ModelConfig, string>> = {
+  summary: "google/gemini-2.5-flash-lite",
+};
+
 export const CLAUDE_SUBSCRIPTION_TIER_MODELS: Record<ModelTier, string> = {
   haiku: "haiku",
   sonnet: "sonnet",
@@ -499,6 +510,8 @@ export const DEFAULT_FEATURE_PROVIDERS: Record<keyof ModelConfig, LlmProvider> =
   agentDrafter: "claude-subscription",
   agentChat: "claude-subscription",
   styleInference: "claude-subscription",
+  // A CLI spawn per summary would be slow; OpenRouter answers in about a second.
+  summary: "openrouter",
 };
 
 // Search backends for sender lookup. "llm" uses the senderLookup feature's
@@ -719,10 +732,23 @@ export type ComposeMessageOptions = {
   recipientNames?: Record<string, string>;
   /** True when this is a forward, so reply-specific side effects (mark-as-read, reanalysis) are skipped */
   isForward?: boolean;
+  /** "Remind me if no reply": bring the thread back to the inbox at this time (ms) unless someone replies */
+  remindAt?: number;
 };
 
 // Options for sending a message (IPC)
 export type SendMessageOptions = ComposeMessageOptions;
+
+// "Remind me if no reply" for a thread. firedAt is set once the thread was
+// moved back to the inbox because nobody replied.
+export const FollowUpReminderSchema = z.object({
+  accountId: z.string(),
+  threadId: z.string(),
+  remindAt: z.number(),
+  createdAt: z.number(),
+  firedAt: z.number().nullable(),
+});
+export type FollowUpReminder = z.infer<typeof FollowUpReminderSchema>;
 
 // Result from sending a message
 export type SendMessageResult = {

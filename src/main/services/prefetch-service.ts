@@ -22,6 +22,7 @@ import type { AgentContext } from "../agents/types";
 import { DEFAULT_AGENT_DRAFTER_PROMPT } from "../../shared/types";
 import type { Email, DashboardEmail } from "../../shared/types";
 import { createLogger } from "./logger";
+import { getThreadSummaryLine } from "./thread-summarizer";
 
 const log = createLogger("prefetch");
 
@@ -37,9 +38,11 @@ async function getNotifyFn(): Promise<(emailId: string) => void> {
 
 type PrefetchStatus = "idle" | "running" | "error";
 
+const SUMMARY_WARM_LIMIT = 50;
+
 interface PrefetchTask {
   emailId: string;
-  type: "analysis" | "classify" | "sender-profile" | "agent-draft";
+  type: "analysis" | "classify" | "summary" | "sender-profile" | "agent-draft";
   priority: number; // Lower = higher priority
 }
 
@@ -88,6 +91,8 @@ class PrefetchService {
   // Track what's been processed to avoid duplicate work
   private processedAnalysis = new Set<string>();
   private processedClassify = new Set<string>();
+  // Keyed by the thread's newest email id: a new message warms a new summary.
+  private processedSummary = new Set<string>();
   private processedSenderProfiles = new Set<string>();
   private processedDrafts = new Set<string>();
   private seededFromDb = false;
@@ -189,6 +194,9 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
           priority: 0, // Analysis first
         });
       }
+      if (!this.processedSummary.has(emailId)) {
+        this.queue.push({ emailId, type: "summary", priority: 6 });
+      }
     }
 
     // Start processing if not already running
@@ -275,6 +283,23 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       }
       this.processQueue();
     }
+
+    // Warm thread summaries for the most recent inbox threads so opening one
+    // is instant; older threads are summarized on demand when opened.
+    const latestByThread = new Map<string, DashboardEmail>();
+    for (const e of inboxEmails) {
+      const current = latestByThread.get(e.threadId);
+      if (!current || Date.parse(e.date) > Date.parse(current.date))
+        latestByThread.set(e.threadId, e);
+    }
+    const summaryTargets = [...latestByThread.values()]
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+      .slice(0, SUMMARY_WARM_LIMIT)
+      .filter((e) => !this.processedSummary.has(e.id));
+    for (const e of summaryTargets) {
+      this.queue.push({ emailId: e.id, type: "summary", priority: 6 });
+    }
+    if (summaryTargets.length > 0) this.processQueue();
 
     // Queue sender-profiles for analyzed inbox emails — priority (needs-reply)
     // emails first, other emails after. Deduplicate by sender email to avoid
@@ -421,6 +446,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     const CONCURRENCY: Record<PrefetchTask["type"], number> = {
       analysis: 10,
       classify: 10,
+      summary: 5,
       // Sender-profile tasks make Claude API calls then do synchronous DB
       // reads/writes on resolution. With 10 concurrent tasks resolving near-
       // simultaneously, the sync DB bursts pile up and block the main thread
@@ -553,6 +579,9 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       case "classify":
         await this.processClassify(task.emailId);
         break;
+      case "summary":
+        await this.processSummary(task.emailId);
+        break;
       case "sender-profile":
         await this.processSenderProfile(task.emailId);
         break;
@@ -560,6 +589,13 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         await this.processAgentDraft(task.emailId);
         break;
     }
+  }
+
+  private async processSummary(emailId: string): Promise<void> {
+    this.processedSummary.add(emailId);
+    const email = getEmail(emailId);
+    if (!email?.accountId) return;
+    await getThreadSummaryLine(email.accountId, email.threadId);
   }
 
   /** Re-run labeling for inbox emails whose labels were cleared (label set changed). */

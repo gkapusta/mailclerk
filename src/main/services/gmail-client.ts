@@ -1477,6 +1477,50 @@ export class GmailClient {
     });
   }
 
+  /** Gmail's "Move to Inbox" for a whole thread. */
+  async moveThreadToInbox(threadId: string): Promise<void> {
+    await this.gmail!.users.threads.modify({
+      userId: "me",
+      id: threadId,
+      requestBody: { addLabelIds: ["INBOX"] },
+    });
+  }
+
+  /** Message ids, labels and timestamps of a thread, oldest first. */
+  async getThreadMessageMeta(
+    threadId: string,
+  ): Promise<{ id: string; labelIds: string[]; internalDate: number }[]> {
+    const response = await this.gmail!.users.threads.get({
+      userId: "me",
+      id: threadId,
+      format: "minimal",
+    });
+    return (response.data.messages ?? []).flatMap((m) =>
+      m.id
+        ? [{ id: m.id, labelIds: m.labelIds ?? [], internalDate: Number(m.internalDate ?? 0) }]
+        : [],
+    );
+  }
+
+  /** Raw List-Unsubscribe headers of a message (RFC 2369 / RFC 8058). */
+  async getListUnsubscribeHeaders(
+    messageId: string,
+  ): Promise<{ listUnsubscribe: string | null; listUnsubscribePost: string | null }> {
+    const response = await this.gmail!.users.messages.get({
+      userId: "me",
+      id: messageId,
+      format: "metadata",
+      metadataHeaders: ["List-Unsubscribe", "List-Unsubscribe-Post"],
+    });
+    const headers = response.data.payload?.headers ?? [];
+    const find = (name: string) =>
+      headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? null;
+    return {
+      listUnsubscribe: find("List-Unsubscribe"),
+      listUnsubscribePost: find("List-Unsubscribe-Post"),
+    };
+  }
+
   /**
    * Get message headers for reply threading
    */

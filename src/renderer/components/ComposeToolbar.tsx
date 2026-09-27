@@ -1,4 +1,5 @@
 import { ScheduleSendButton } from "./ScheduleSendButton";
+import { RemindMeButton } from "./RemindMeButton";
 import type { Signature } from "../../shared/types";
 
 interface ComposeToolbarProps {
@@ -11,6 +12,8 @@ interface ComposeToolbarProps {
   activeSignatureId: string | null;
   onSignatureChange: (id: string | null) => void;
   availableSignatures: Signature[];
+  remindAt: number | null;
+  onRemindAtChange: (remindAt: number | null) => void;
 }
 
 export function ComposeToolbar({
@@ -23,6 +26,8 @@ export function ComposeToolbar({
   activeSignatureId,
   onSignatureChange,
   availableSignatures,
+  remindAt,
+  onRemindAtChange,
 }: ComposeToolbarProps) {
   return (
     <div className="flex items-center gap-1.5 pt-2 border-t border-gray-100 dark:border-gray-700/30">
@@ -37,6 +42,11 @@ export function ComposeToolbar({
       <ScheduleSendButton
         onSchedule={onScheduleSend}
         disabled={isScheduling || isSending || !canSend}
+      />
+      <RemindMeButton
+        remindAt={remindAt}
+        onChange={onRemindAtChange}
+        disabled={isScheduling || isSending}
       />
       <button
         onClick={onPickFiles}

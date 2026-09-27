@@ -16,6 +16,7 @@ import {
   upsertSendAsAliases,
 } from "../db";
 import { networkMonitor } from "../services/network-monitor";
+import { reminderService } from "../services/reminder-service";
 import { outboxService } from "../services/outbox-service";
 import { isNetworkError } from "../services/network-errors";
 import { learnFromDraftEdit } from "../services/draft-edit-learner";
@@ -253,10 +254,18 @@ export function registerComposeIpc(): void {
         options = { ...options, recipientNames: { ...threadNames, ...options.recipientNames } };
       }
 
+      // Queued new messages have no thread id yet, so they get no reminder.
+      const setReminder = (threadId: string | undefined) => {
+        if (options.remindAt && threadId) {
+          reminderService.set(options.accountId, threadId, options.remindAt);
+        }
+      };
+
       // If we know we're offline, queue immediately
       if (!networkMonitor.isOnline) {
         log.info("[Compose] Offline, queueing message to outbox");
         const result = queueToOutbox(options);
+        setReminder(options.threadId);
         return { success: true, data: result };
       }
 
@@ -267,10 +276,12 @@ export function registerComposeIpc(): void {
           // No client - queue to outbox, will be sent when client is available
           log.info("[Compose] No client available, queueing to outbox");
           const result = queueToOutbox(options);
+          setReminder(options.threadId);
           return { success: true, data: result };
         }
 
         const result = await client.sendMessage(options);
+        setReminder(result.threadId);
 
         // After sending a reply, mark the thread as read.
         // Skip for forwards — forwarding doesn't mean the user addressed the original conversation
@@ -308,6 +319,7 @@ export function registerComposeIpc(): void {
           log.info("[Compose] Network error during send, queueing to outbox");
           networkMonitor.setOffline(); // Update state since we now know
           const result = queueToOutbox(options);
+          setReminder(options.threadId);
           return { success: true, data: result };
         }
 

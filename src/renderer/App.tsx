@@ -58,6 +58,7 @@ import type { ScopedAgentEvent, AgentProviderConfig } from "../shared/agent-type
 import { mergeAndThreadSearchResults } from "./utils/searchResults";
 import { getRecentEmailIds } from "./utils/recent-email-ids";
 import { createSearchResponseGuard } from "./utils/search-response-guard";
+import { useRemindersSubscription } from "./hooks/useReminders";
 import type { EmailThread } from "./store";
 
 function decodeHtmlEntities(text: string): string {
@@ -631,6 +632,32 @@ async function prefetchEmailBodies(emails: readonly DashboardEmail[]): Promise<v
   }
 }
 
+/** Bottom-left toast for transient success messages set via `useAppStore.setNotice`. */
+function GlobalNoticeToast() {
+  const notice = useAppStore((s) => s.notice);
+  const setNotice = useAppStore((s) => s.setNotice);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice, setNotice]);
+
+  if (!notice) return null;
+  return (
+    <div className="bg-gray-900 dark:bg-gray-700 text-white rounded-lg shadow-lg flex items-center justify-between px-4 py-3 min-w-[280px] max-w-md">
+      <span className="text-sm">{notice}</span>
+      <button
+        onClick={() => setNotice(null)}
+        className="ml-4 text-sm font-medium text-gray-300 hover:text-white flex-shrink-0"
+        aria-label="Dismiss"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 /**
  * Bottom-left toast that surfaces transient errors set via `useAppStore.setError`.
  * Auto-dismisses after 8s. Most call sites still log to console only, but can
@@ -662,6 +689,7 @@ function GlobalErrorToast() {
 }
 
 export default function App() {
+  useRemindersSubscription();
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -2287,6 +2315,7 @@ export default function App() {
         <DraftEditLearnedToast />
         <AnalysisOverrideLearnedToast />
         <GlobalErrorToast />
+        <GlobalNoticeToast />
       </div>
 
       {/* Global Snooze Menu Overlay */}

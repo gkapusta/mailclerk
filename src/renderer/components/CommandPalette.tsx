@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useAppStore, useThreadedEmails } from "../store";
 import { splitAddressList, extractFirstName } from "../utils/address-parsing";
 import type { DashboardEmail, IpcResponse } from "../../shared/types";
+import { unsubscribeFromThread } from "../utils/unsubscribe";
 
 // --- Action types ---
 
@@ -331,6 +332,25 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               }
             }
           }
+        },
+      },
+      {
+        id: "unsubscribe",
+        label: "Unsubscribe",
+        category: "Email Actions",
+        shortcut: "\u2318U",
+        icon: ICONS.trash,
+        available: () => hasSelectedThread,
+        execute: () => {
+          const state = useAppStore.getState();
+          if (!state.selectedThreadId) return;
+          unsubscribeFromThread(
+            state.emails.filter((e) => e.threadId === state.selectedThreadId),
+          ).catch((err: unknown) =>
+            state.setError(
+              `Unsubscribe failed: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
         },
       },
       {

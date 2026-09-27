@@ -2,6 +2,7 @@ import { app, ipcMain, BrowserWindow } from "electron";
 import { GmailClient, isAuthError } from "../services/gmail-client";
 import { emailSyncService, type SyncStatus, type AccountInfo } from "../services/email-sync";
 import { prefetchService } from "../services/prefetch-service";
+import { unsubscribe, type UnsubscribeResult } from "../services/unsubscribe";
 import { getExtensionHost } from "../extensions";
 import { networkMonitor } from "../services/network-monitor";
 import { outboxService } from "../services/outbox-service";
@@ -1341,6 +1342,29 @@ export function registerSyncIpc(): void {
         return {
           success: false,
           error: error instanceof Error ? error.message : "Unknown error",
+        };
+      }
+    },
+  );
+
+  // One-key unsubscribe via the message's List-Unsubscribe header
+  ipcMain.handle(
+    "emails:unsubscribe",
+    async (
+      _,
+      { accountId, emailId }: { accountId: string; emailId: string },
+    ): Promise<IpcResponse<UnsubscribeResult>> => {
+      const client = emailSyncService.getClientForAccount(accountId);
+      if (!client) return { success: false, error: "Account not connected" };
+      try {
+        const result = await unsubscribe(client, emailId);
+        log.info(`[Unsubscribe] ${emailId}: ${result.method}`);
+        return { success: true, data: result };
+      } catch (error) {
+        log.error({ err: error, email_id: emailId }, "[Unsubscribe] Failed");
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Unsubscribe failed",
         };
       }
     },
