@@ -495,6 +495,13 @@ export const NUMBERED_MIGRATIONS: Migration[] = [
           )`);
     },
   },
+  {
+    version: 13,
+    name: "drop_blocked_senders",
+    up: (db) => {
+      db.exec("DROP TABLE IF EXISTS blocked_senders");
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

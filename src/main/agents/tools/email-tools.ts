@@ -165,7 +165,7 @@ const _archiveEmail: ToolDefinition<{ accountId: string; emailId: string }> = {
   description:
     "Archive an email by removing the INBOX label. The email remains accessible via search.",
   category: "email",
-  riskLevel: ToolRiskLevel.LOW,
+  riskLevel: ToolRiskLevel.MEDIUM,
   inputSchema: z.object({
     accountId: z.string().describe("The account ID"),
     emailId: z.string().describe("The email ID to archive"),
@@ -186,7 +186,7 @@ const modifyLabels: ToolDefinition<{
   description:
     "Modify Gmail labels on an email. Can add and remove labels. Common labels: UNREAD, STARRED, IMPORTANT, TRASH, SPAM. Note: removing the INBOX label (archiving) is disabled.",
   category: "email",
-  riskLevel: ToolRiskLevel.LOW,
+  riskLevel: ToolRiskLevel.MEDIUM,
   inputSchema: z.object({
     accountId: z.string().describe("The account ID"),
     emailId: z.string().describe("The email ID to modify"),

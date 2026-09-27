@@ -633,9 +633,8 @@ async function prefetchEmailBodies(emails: readonly DashboardEmail[]): Promise<v
 
 /**
  * Bottom-left toast that surfaces transient errors set via `useAppStore.setError`.
- * Auto-dismisses after 8s. Currently consumed by the block-sender flow (silent
- * failure was flagged by agentic-verify); other call sites still log to console
- * only, but can opt in by calling `setError` themselves.
+ * Auto-dismisses after 8s. Most call sites still log to console only, but can
+ * opt in by calling `setError` themselves.
  */
 function GlobalErrorToast() {
   const error = useAppStore((s) => s.error);
