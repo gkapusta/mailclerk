@@ -129,7 +129,7 @@ function isMuslRuntime(): boolean {
  * subtasks (title generation, compaction, sub-agents) fall back to bare
  * Anthropic ids that OpenRouter doesn't know.
  */
-export const MODEL_ENV_VARS = [
+const MODEL_ENV_VARS = [
   "ANTHROPIC_MODEL",
   "ANTHROPIC_CUSTOM_MODEL",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -140,7 +140,7 @@ export const MODEL_ENV_VARS = [
 ] as const;
 
 /** Vars that redirect or authenticate Claude Code. Never leaked to MCP children. */
-export const LLM_ROUTING_ENV_VARS = [
+const LLM_ROUTING_ENV_VARS = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_API_KEY",

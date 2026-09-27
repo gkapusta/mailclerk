@@ -9,7 +9,7 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { getDataDir } from "../../../main/data-dir";
 
-export interface CalendarEvent {
+interface CalendarEvent {
   id: string;
   summary: string;
   start: string; // ISO datetime
@@ -95,7 +95,7 @@ async function getOAuth2Client(accountId: string): Promise<OAuth2Client | null> 
 /**
  * Check if the current tokens include calendar scope.
  */
-export async function hasCalendarScope(accountId: string): Promise<boolean> {
+async function hasCalendarScope(accountId: string): Promise<boolean> {
   const auth = await getOAuth2Client(accountId);
   if (!auth) return false;
   const scopes = auth.credentials.scope || "";
@@ -147,14 +147,6 @@ export async function findAllCalendarAccounts(): Promise<string[]> {
   cachedCalendarAccountIds = result;
   cacheTimestamp = Date.now();
   return result;
-}
-
-/**
- * Find any account that has calendar scope (backwards-compatible).
- */
-export async function findCalendarAccount(): Promise<string | null> {
-  const accounts = await findAllCalendarAccounts();
-  return accounts.length > 0 ? accounts[0] : null;
 }
 
 /**
@@ -254,85 +246,6 @@ export async function syncCalendarEvents(
       return { events: [], deletedIds: [], nextSyncToken: null, fullSyncRequired: true };
     }
     throw error;
-  }
-}
-
-/**
- * Fetch calendar events for a specific date.
- * Returns events from all visible calendars.
- * (Kept for potential fallback usage)
- */
-export async function getEventsForDate(
-  accountId: string,
-  dateStr: string,
-): Promise<CalendarEvent[]> {
-  const auth = await getOAuth2Client(accountId);
-  if (!auth) return [];
-
-  const calendar = google.calendar({ version: "v3", auth });
-
-  // Fix: use explicit date component construction to avoid timezone issues
-  const [year, month, day] = dateStr.split("-").map(Number);
-  const startOfDay = new Date(year, month - 1, day, 0, 0, 0);
-  const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
-
-  try {
-    // Get list of calendars for color/name info
-    const calendarList = await calendar.calendarList.list();
-    const calendarsById = new Map<string, { name: string; color: string }>();
-    for (const cal of calendarList.data.items || []) {
-      if (cal.id) {
-        calendarsById.set(cal.id, {
-          name: cal.summary || "Calendar",
-          color: cal.backgroundColor || "#4285f4",
-        });
-      }
-    }
-
-    // Fetch events from all calendars in parallel
-    const calendarIds = Array.from(calendarsById.keys());
-    const responses = await Promise.all(
-      calendarIds.map(async (calId) => {
-        const calInfo = calendarsById.get(calId)!;
-        try {
-          const response = await calendar.events.list({
-            calendarId: calId,
-            timeMin: startOfDay.toISOString(),
-            timeMax: endOfDay.toISOString(),
-            singleEvents: true,
-            orderBy: "startTime",
-            maxResults: 50,
-          });
-          const events: CalendarEvent[] = [];
-          for (const item of response.data.items || []) {
-            const event = parseCalendarEvent(item, calInfo);
-            if (event) events.push(event);
-          }
-          return events;
-        } catch (error) {
-          console.error(`[Calendar] Failed to fetch events from ${calInfo.name}:`, error);
-          return [];
-        }
-      }),
-    );
-
-    // Merge, deduplicate by event ID, sort by start time
-    const seen = new Set<string>();
-    const events: CalendarEvent[] = [];
-    for (const calEvents of responses) {
-      for (const event of calEvents) {
-        if (!seen.has(event.id)) {
-          seen.add(event.id);
-          events.push(event);
-        }
-      }
-    }
-    events.sort((a, b) => a.start.localeCompare(b.start));
-
-    return events;
-  } catch (error) {
-    console.error("[Calendar] Failed to fetch events:", error);
-    return [];
   }
 }
 

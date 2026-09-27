@@ -8,18 +8,14 @@
 import { getRelevantMemories, getAccountMemories } from "../db";
 import type { Memory } from "../../shared/types";
 
-export const DRAFTING_CAP = 1000;
-export const ANALYSIS_CAP = 50;
+const DRAFTING_CAP = 1000;
+const ANALYSIS_CAP = 50;
 
 /**
  * Filters memories by scope and caps each to `cap`, then builds
  * human-readable sections for each non-empty scope.
  */
-export function buildScopedSections(
-  memories: Memory[],
-  cap: number,
-  senderEmail?: string,
-): string[] {
+function buildScopedSections(memories: Memory[], cap: number, senderEmail?: string): string[] {
   const person = memories.filter((m) => m.scope === "person").slice(0, cap);
   const domain = memories.filter((m) => m.scope === "domain").slice(0, cap);
   const category = memories.filter((m) => m.scope === "category").slice(0, cap);

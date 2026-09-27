@@ -6,7 +6,7 @@ import { createLogger } from "./logger";
 
 const log = createLogger("pending-actions");
 
-export interface PendingAction {
+interface PendingAction {
   id: string;
   type: "archive" | "trash";
   emailId: string;

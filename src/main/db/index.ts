@@ -5,8 +5,6 @@ import { getDataDir } from "../data-dir";
 import { SCHEMA, FTS5_SCHEMA, FTS5_TRIGGERS } from "./schema";
 import type {
   DashboardEmail,
-  SentEmail,
-  StyleSample,
   Email,
   CorrespondentProfile,
   Memory,
@@ -208,14 +206,6 @@ export function closeDatabase(): void {
   invalidateThreadMergeCache();
 }
 
-/**
- * Test-only: inject a database instance (e.g. in-memory) for unit tests.
- */
-export function _testSetDatabase(testDb: DatabaseInstance): void {
-  invalidateThreadMergeCache();
-  db = testDb;
-}
-
 // ============================================
 // HTML stripping and FTS query sanitization
 // ============================================
@@ -244,7 +234,7 @@ export function stripHtmlForSearch(html: string): string {
  * Escape FTS5 special characters so user input doesn't cause syntax errors.
  * Wraps each non-operator token in double quotes to treat it as a literal phrase.
  */
-export function sanitizeFtsQuery(query: string): string {
+function sanitizeFtsQuery(query: string): string {
   // If the query is already a quoted phrase, leave it alone
   if (query.startsWith('"') && query.endsWith('"')) {
     return query;
@@ -272,17 +262,6 @@ export function sanitizeFtsQuery(query: string): string {
       return token;
     })
     .join(" ");
-}
-
-// Email operations
-export function getAllEmailIds(accountId?: string): string[] {
-  const db = getDatabase();
-  if (accountId) {
-    const stmt = db.prepare("SELECT id FROM emails WHERE account_id = ?");
-    return (stmt.all(accountId) as Array<{ id: string }>).map((row) => row.id);
-  }
-  const stmt = db.prepare("SELECT id FROM emails");
-  return (stmt.all() as Array<{ id: string }>).map((row) => row.id);
 }
 
 export function saveEmail(email: Email, accountId: string = "default"): void {
@@ -695,7 +674,7 @@ class UnionFind {
  * The canonical threadId is the one containing the oldest email in the group.
  * Only returns entries for threads that need remapping (not identity mappings).
  */
-export function buildThreadMergeMap(
+function buildThreadMergeMap(
   emails: ReadonlyArray<Pick<DashboardEmail, "threadId" | "messageId" | "inReplyTo" | "date">>,
 ): Map<string, string> {
   // Collect all threadIds per messageId (handles rare duplicate Message-IDs)
@@ -828,7 +807,7 @@ function getThreadMergeIndex(accountId: string): ThreadMergeIndex {
   return index;
 }
 
-export function invalidateThreadMergeCache(accountId?: string): void {
+function invalidateThreadMergeCache(accountId?: string): void {
   if (accountId !== undefined) threadMergeIndexes.delete(accountId);
   else threadMergeIndexes.clear();
 }
@@ -1150,30 +1129,6 @@ export function getEmailMessageIdHeader(emailId: string): string | null {
   return row?.message_id ?? null;
 }
 
-/** Look up an email by its RFC 5322 Message-ID header. Returns draft info if present. */
-export function getEmailByMessageId(messageId: string): {
-  emailId: string;
-  threadId: string;
-  accountId: string;
-  gmailDraftId: string | null;
-} | null {
-  const db = getDatabase();
-  const row = db
-    .prepare(
-      `
-    SELECT e.id AS emailId, e.thread_id AS threadId, e.account_id AS accountId,
-           d.gmail_draft_id AS gmailDraftId
-    FROM emails e
-    LEFT JOIN drafts d ON e.id = d.email_id
-    WHERE e.message_id = ?
-  `,
-    )
-    .get(messageId) as
-    | { emailId: string; threadId: string; accountId: string; gmailDraftId: string | null }
-    | undefined;
-  return row || null;
-}
-
 /** Find all emails in a thread that have drafts. */
 export function getThreadDrafts(
   threadId: string,
@@ -1235,7 +1190,7 @@ export function getThreadDraftBody(
  * Delete agent traces for inbox emails that have pending (AI-generated) drafts.
  * Must be called BEFORE clearInboxPendingDrafts() since it joins against the drafts table.
  */
-export function clearInboxPendingAgentTraces(): number {
+function clearInboxPendingAgentTraces(): number {
   const db = getDatabase();
   const result = db
     .prepare(
@@ -1343,7 +1298,7 @@ export function getInboxPendingDraftsWithGmail(): Array<{
   }));
 }
 
-export function clearInboxPendingDrafts(): number {
+function clearInboxPendingDrafts(): number {
   const db = getDatabase();
   // Only clear AI-generated drafts (status 'pending'), not user-edited or created ones
   const result = db
@@ -1356,67 +1311,6 @@ export function clearInboxPendingDrafts(): number {
     )
     .run();
   return result.changes;
-}
-
-// Sent email operations
-export function saveSentEmail(email: SentEmail): void {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    INSERT OR REPLACE INTO sent_emails (id, to_address, subject, body, date, indexed_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  stmt.run(email.id, email.toAddress, email.subject, email.body, email.date, Date.now());
-}
-
-export function getSentEmailCount(): number {
-  const db = getDatabase();
-  const stmt = db.prepare("SELECT COUNT(*) as count FROM sent_emails");
-  const row = stmt.get() as { count: number };
-  return row.count;
-}
-
-// Style sample operations
-export function saveStyleSample(
-  sentEmailId: string,
-  context: string,
-  characteristics: string[],
-  samplePhrases: string[],
-): void {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    INSERT INTO style_samples (sent_email_id, context, characteristics, sample_phrases)
-    VALUES (?, ?, ?, ?)
-  `);
-  stmt.run(sentEmailId, context, JSON.stringify(characteristics), JSON.stringify(samplePhrases));
-}
-
-export function getStyleSamplesForDomain(emailDomain: string): StyleSample[] {
-  const db = getDatabase();
-  // Match emails to the same domain
-  const stmt = db.prepare(`
-    SELECT ss.id, ss.sent_email_id as sentEmailId, ss.context, ss.characteristics, ss.sample_phrases as samplePhrases
-    FROM style_samples ss
-    JOIN sent_emails se ON ss.sent_email_id = se.id
-    WHERE se.to_address LIKE ?
-    ORDER BY se.date DESC
-    LIMIT 10
-  `);
-
-  const rows = stmt.all(`%@${emailDomain}%`) as Array<{
-    id: number;
-    sentEmailId: string;
-    context: string;
-    characteristics: string;
-    samplePhrases: string;
-  }>;
-
-  return rows.map((row) => ({
-    id: row.id,
-    sentEmailId: row.sentEmailId,
-    context: row.context as "business" | "casual" | "technical",
-    characteristics: JSON.parse(row.characteristics) as string[],
-    samplePhrases: JSON.parse(row.samplePhrases) as string[],
-  }));
 }
 
 // Correspondent profile operations (for style learning)
@@ -1557,19 +1451,6 @@ export function getSentEmailCountToRecipient(recipientEmail: string, accountId: 
   return row.count;
 }
 
-// Clear stale data (emails older than 30 days)
-export function clearStaleData(): void {
-  const db = getDatabase();
-  const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-
-  db.exec(`
-    DELETE FROM drafts WHERE email_id IN (SELECT id FROM emails WHERE fetched_at < ${thirtyDaysAgo});
-    DELETE FROM analyses WHERE email_id IN (SELECT id FROM emails WHERE fetched_at < ${thirtyDaysAgo});
-    DELETE FROM emails WHERE fetched_at < ${thirtyDaysAgo};
-  `);
-  invalidateThreadMergeCache();
-}
-
 // ============================================
 // Sync state operations
 // ============================================
@@ -1588,13 +1469,6 @@ export function setHistoryId(accountId: string, historyId: string): void {
     VALUES (?, ?, ?)
   `);
   stmt.run(accountId, historyId, Date.now());
-}
-
-export function getLastSyncTime(accountId: string): number | null {
-  const db = getDatabase();
-  const stmt = db.prepare("SELECT last_sync_at FROM sync_state WHERE account_id = ?");
-  const row = stmt.get(accountId) as { last_sync_at: number } | undefined;
-  return row?.last_sync_at || null;
 }
 
 // ============================================
@@ -1805,33 +1679,6 @@ export function getSenderProfile(email: string): SenderProfile | null {
     title: row.title || undefined,
     lookupAt: row.lookupAt,
   };
-}
-
-export function getSenderProfiles(): SenderProfile[] {
-  const db = getDatabase();
-  const stmt = db.prepare(`
-    SELECT email, name, summary, linkedin_url as linkedinUrl, company, title, lookup_at as lookupAt
-    FROM sender_profiles ORDER BY lookup_at DESC
-  `);
-  const rows = stmt.all() as Array<{
-    email: string;
-    name: string | null;
-    summary: string;
-    linkedinUrl: string | null;
-    company: string | null;
-    title: string | null;
-    lookupAt: number;
-  }>;
-
-  return rows.map((row) => ({
-    email: row.email,
-    name: row.name || undefined,
-    summary: row.summary,
-    linkedinUrl: row.linkedinUrl || undefined,
-    company: row.company || undefined,
-    title: row.title || undefined,
-    lookupAt: row.lookupAt,
-  }));
 }
 
 // ============================================
@@ -2230,7 +2077,7 @@ export function deleteDraftMemory(id: string): void {
   db.prepare("DELETE FROM draft_memories WHERE id = ?").run(id);
 }
 
-export function getDraftMemoryCount(accountId: string, memoryType?: MemoryType): number {
+function getDraftMemoryCount(accountId: string, memoryType?: MemoryType): number {
   const db = getDatabase();
   if (memoryType) {
     const row = db
@@ -2301,12 +2148,6 @@ export function deleteExtensionStorage(extensionId: string, key: string): void {
   stmt.run(extensionId, key);
 }
 
-export function getAllExtensionStorage(extensionId: string): Array<{ key: string; value: string }> {
-  const db = getDatabase();
-  const stmt = db.prepare("SELECT key, value FROM extension_storage WHERE extension_id = ?");
-  return stmt.all(extensionId) as Array<{ key: string; value: string }>;
-}
-
 // ============================================
 // Extension enrichment operations
 // ============================================
@@ -2357,21 +2198,6 @@ export function getExtensionEnrichments(emailId: string): ExtensionEnrichmentRow
   return stmt.all(emailId, now) as ExtensionEnrichmentRow[];
 }
 
-export function getExtensionEnrichment(
-  emailId: string,
-  extensionId: string,
-): ExtensionEnrichmentRow | null {
-  const db = getDatabase();
-  const now = Date.now();
-  const stmt = db.prepare(`
-    SELECT email_id as emailId, extension_id as extensionId, panel_id as panelId,
-           data, expires_at as expiresAt, created_at as createdAt, sender_email as senderEmail
-    FROM extension_enrichments
-    WHERE email_id = ? AND extension_id = ? AND (expires_at IS NULL OR expires_at > ?)
-  `);
-  return (stmt.get(emailId, extensionId, now) as ExtensionEnrichmentRow) || null;
-}
-
 /**
  * Get enrichment by sender email address - used for caching across multiple emails from the same sender
  */
@@ -2390,27 +2216,6 @@ export function getExtensionEnrichmentBySender(
     LIMIT 1
   `);
   return (stmt.get(senderEmail.toLowerCase(), extensionId, now) as ExtensionEnrichmentRow) || null;
-}
-
-export function clearExpiredEnrichments(): number {
-  const db = getDatabase();
-  const now = Date.now();
-  const result = db
-    .prepare("DELETE FROM extension_enrichments WHERE expires_at IS NOT NULL AND expires_at <= ?")
-    .run(now);
-  return result.changes;
-}
-
-/**
- * Delete enrichments for a specific sender and extension
- * Used for forcing a refresh of cached data
- */
-export function deleteEnrichmentBySender(senderEmail: string, extensionId: string): number {
-  const db = getDatabase();
-  const result = db
-    .prepare("DELETE FROM extension_enrichments WHERE sender_email = ? AND extension_id = ?")
-    .run(senderEmail.toLowerCase(), extensionId);
-  return result.changes;
 }
 
 /**
@@ -2915,7 +2720,7 @@ export function getContactSuggestions(query: string, limit: number = 10): Contac
 // ============================================
 
 export type OutboxStatus = "pending" | "sending" | "sent" | "failed";
-export type OutboxType = "send" | "reply";
+type OutboxType = "send" | "reply";
 
 export type OutboxItem = {
   id: string;
@@ -3111,12 +2916,6 @@ export function deleteOutboxItem(id: string): void {
   db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
 }
 
-export function clearSentOutbox(): number {
-  const db = getDatabase();
-  const result = db.prepare("DELETE FROM outbox WHERE status = 'sent'").run();
-  return result.changes;
-}
-
 /**
  * Mark emails that predate app setup as analyzed (needs_reply = false) so the
  * pipeline skips them.
@@ -3167,11 +2966,6 @@ export function unsnoozeByThread(threadId: string, accountId: string): void {
     threadId,
     accountId,
   );
-}
-
-export function clearSnoozedEmails(accountId: string): void {
-  const db = getDatabase();
-  db.prepare("DELETE FROM snoozed_emails WHERE account_id = ?").run(accountId);
 }
 
 export function getSnoozedEmails(accountId: string): SnoozedEmail[] {
@@ -3602,31 +3396,6 @@ export function saveCalendarSyncState(
   );
 }
 
-export function getCalendarSyncStates(accountId: string): CalendarSyncStateRow[] {
-  const db = getDatabase();
-  const rows = db
-    .prepare(
-      `
-    SELECT account_id AS accountId, calendar_id AS calendarId,
-           sync_token AS syncToken, calendar_name AS calendarName,
-           calendar_color AS calendarColor, last_synced_at AS lastSyncedAt,
-           visible
-    FROM calendar_sync_state
-    WHERE account_id = ?
-  `,
-    )
-    .all(accountId) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    accountId: row.accountId as string,
-    calendarId: row.calendarId as string,
-    syncToken: (row.syncToken as string) || null,
-    calendarName: (row.calendarName as string) || null,
-    calendarColor: (row.calendarColor as string) || null,
-    lastSyncedAt: row.lastSyncedAt as number,
-    visible: row.visible !== 0,
-  }));
-}
-
 export function getAllCalendarSyncStates(): CalendarSyncStateRow[] {
   const db = getDatabase();
   const rows = db
@@ -3661,12 +3430,6 @@ export function setCalendarVisibility(
   db.prepare(
     "UPDATE calendar_sync_state SET visible = ? WHERE account_id = ? AND calendar_id = ?",
   ).run(visible ? 1 : 0, accountId, calendarId);
-}
-
-export function clearCalendarData(accountId: string): void {
-  const db = getDatabase();
-  db.prepare("DELETE FROM calendar_events WHERE account_id = ?").run(accountId);
-  db.prepare("DELETE FROM calendar_sync_state WHERE account_id = ?").run(accountId);
 }
 
 export function clearSingleCalendarData(accountId: string, calendarId: string): void {

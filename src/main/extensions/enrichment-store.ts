@@ -2,8 +2,6 @@ import {
   saveExtensionEnrichment,
   getExtensionEnrichments,
   getExtensionEnrichmentBySender,
-  clearExpiredEnrichments as dbClearExpired,
-  deleteEnrichmentBySender as dbDeleteBySender,
 } from "../db";
 import type { EnrichmentData, ExtensionEnrichmentResult } from "../../shared/extension-types";
 import { createLogger } from "../services/logger";
@@ -62,24 +60,6 @@ export function getEnrichments(emailId: string): ExtensionEnrichmentResult[] {
 }
 
 /**
- * Get enrichment for a specific panel
- */
-export function getEnrichmentForPanel(
-  emailId: string,
-  panelId: string,
-): ExtensionEnrichmentResult | null {
-  const enrichments = getEnrichments(emailId);
-  return enrichments.find((e) => e.panelId === panelId) ?? null;
-}
-
-/**
- * Clear expired enrichments (called periodically)
- */
-export function clearExpiredEnrichments(): number {
-  return dbClearExpired();
-}
-
-/**
  * Check if enrichment exists and is not expired
  */
 export function hasValidEnrichment(emailId: string, extensionId: string): boolean {
@@ -106,14 +86,6 @@ export function getEnrichmentBySender(
     data,
     isLoading: false,
   };
-}
-
-/**
- * Delete enrichments for a specific sender and extension
- * Used for forcing a refresh of cached data
- */
-export function deleteEnrichmentBySender(senderEmail: string, extensionId: string): number {
-  return dbDeleteBySender(senderEmail, extensionId);
 }
 
 function parseEnrichmentData(

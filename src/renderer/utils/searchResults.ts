@@ -9,7 +9,7 @@ import { groupByThread, type EmailThread } from "../store";
  * Shared between the rendered list (App.tsx) and keyboard navigation
  * (useKeyboardShortcuts.ts) so they always agree on order.
  */
-export function mergeAndSortSearchResults(
+function mergeAndSortSearchResults(
   localResults: readonly DashboardEmail[],
   remoteResults: readonly DashboardEmail[],
 ): DashboardEmail[] {

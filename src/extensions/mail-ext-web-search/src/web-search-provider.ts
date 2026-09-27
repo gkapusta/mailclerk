@@ -80,7 +80,7 @@ function buildSearchQuery(name: string, email: string): string {
   return `"${name}" ${companyName} linkedin OR professional`;
 }
 
-export interface SenderProfileData {
+interface SenderProfileData {
   email: string;
   name: string;
   summary: string;

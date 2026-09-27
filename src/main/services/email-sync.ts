@@ -16,8 +16,6 @@ import { prefetchService } from "./prefetch-service";
 import { snoozeService } from "./snooze-service";
 import { reminderService } from "./reminder-service";
 import { networkMonitor } from "./network-monitor";
-// Background sync disabled - was causing memory issues
-// import { backgroundSyncService } from "./background-sync";
 import type { Email, DashboardEmail } from "../../shared/types";
 import { createLogger } from "./logger";
 

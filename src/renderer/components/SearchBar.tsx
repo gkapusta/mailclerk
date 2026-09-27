@@ -557,5 +557,3 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     </div>
   );
 }
-
-export default SearchBar;

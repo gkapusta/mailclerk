@@ -15,7 +15,7 @@ const log = createLogger("snooze");
 
 const CHECK_INTERVAL_MS = 30_000; // Check every 30 seconds
 
-export type SnoozeCallback = (snoozedEmails: SnoozedEmail[]) => void;
+type SnoozeCallback = (snoozedEmails: SnoozedEmail[]) => void;
 
 class SnoozeService {
   private intervalId: ReturnType<typeof setInterval> | null = null;

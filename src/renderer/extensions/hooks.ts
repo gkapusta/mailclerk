@@ -357,13 +357,3 @@ export function useExtensionPanels(
     refresh,
   };
 }
-
-/**
- * Hook for badges (future use)
- */
-export function useExtensionBadges(_email: DashboardEmail | null): {
-  badges: Array<{ id: string; label: string; color?: string }>;
-} {
-  // TODO: Implement badge fetching from enrichments
-  return { badges: [] };
-}

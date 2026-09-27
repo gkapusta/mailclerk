@@ -24,7 +24,6 @@ import type {
   AgentProviderConfig,
   AgentTaskInfo,
   AgentProviderRun,
-  AgentTaskHistoryEntry,
   ScopedAgentEvent,
   AgentContext,
 } from "../../shared/agent-types";
@@ -60,7 +59,7 @@ export type RestoredDraft = {
 };
 
 // Compose state
-export type ComposeState = {
+type ComposeState = {
   isOpen: boolean;
   mode: ComposeMode;
   replyToEmailId?: string;
@@ -105,7 +104,7 @@ export type Account = {
 export type SyncStatus = "idle" | "syncing" | "error";
 
 // Agent draft queue item
-export type AgentDraftItem = {
+type AgentDraftItem = {
   emailId: string;
   subject: string;
   from: string;
@@ -136,15 +135,6 @@ export type PrefetchProgress = {
     failed: number;
     items: AgentDraftItem[];
   };
-};
-
-// Background sync progress (for all-mail sync enabling local search)
-export type BackgroundSyncProgress = {
-  accountId: string;
-  status: "idle" | "running" | "completed" | "error";
-  synced: number;
-  total: number;
-  error?: string;
 };
 
 // Undo send queue item
@@ -212,7 +202,6 @@ interface AppState {
   prefetchProgress: PrefetchProgress;
 
   // Background sync state (for all-mail sync)
-  backgroundSyncProgress: Map<string, BackgroundSyncProgress>;
 
   // Compose state
   composeState: ComposeState;
@@ -319,13 +308,11 @@ interface AppState {
 
   // Agent state
   isAgentPaletteOpen: boolean;
-  isAgentsSidebarOpen: boolean;
   selectedAgentIds: string[];
   defaultAgentIds: string[];
   availableProviders: AgentProviderConfig[];
   agentTasks: Record<string, AgentTaskInfo>; // keyed by emailId (or "__global__" for non-email tasks)
   agentTaskIdMap: Record<string, string>; // taskId -> emailId (or "__global__")
-  agentTaskHistory: AgentTaskHistoryEntry[];
   globalAgentTaskKey: string | null; // non-null when a non-email agent task is active
 
   // Local drafts state (new emails composed by agent or user, not tied to threads)
@@ -376,8 +363,6 @@ interface AppState {
   setPrefetchProgress: (progress: PrefetchProgress) => void;
 
   // Background sync actions
-  setBackgroundSyncProgress: (progress: BackgroundSyncProgress) => void;
-  getBackgroundSyncProgress: (accountId: string) => BackgroundSyncProgress | undefined;
 
   // Compose actions
   openCompose: (mode: ComposeMode, replyToEmailId?: string, restoredDraft?: RestoredDraft) => void;
@@ -503,7 +488,6 @@ interface AppState {
 
   // Agent actions
   setAgentPaletteOpen: (open: boolean) => void;
-  toggleAgentsSidebar: () => void;
   setSelectedAgentIds: (ids: string[]) => void;
   setDefaultAgentIds: (ids: string[]) => void;
   setAvailableProviders: (providers: AgentProviderConfig[]) => void;
@@ -525,7 +509,7 @@ interface AppState {
     context: AgentContext,
     events: ScopedAgentEvent[],
   ) => void;
-  completeAgentTask: (taskId: string, summary: string) => void;
+  completeAgentTask: (taskId: string) => void;
   cancelAgentTask: (taskId: string) => void;
   updateAgentTaskId: (emailId: string, newTaskId: string) => void;
   getAgentTaskForEmail: (emailId: string) => AgentTaskInfo | undefined;
@@ -603,7 +587,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   // Background sync state (for all-mail sync)
-  backgroundSyncProgress: new Map(),
 
   // Initial sync progress
   syncProgress: {},
@@ -703,13 +686,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Agent state
   isAgentPaletteOpen: false,
-  isAgentsSidebarOpen: false,
   selectedAgentIds: [],
   defaultAgentIds: [],
   availableProviders: [],
   agentTasks: {},
   agentTaskIdMap: {},
-  agentTaskHistory: [],
   globalAgentTaskKey: null,
 
   // Local drafts
@@ -936,8 +917,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       const newAccounts = state.accounts.filter((a) => a.id !== accountId);
       const newSyncStatuses = new Map(state.syncStatuses);
       newSyncStatuses.delete(accountId);
-      const newBackgroundSyncProgress = new Map(state.backgroundSyncProgress);
-      newBackgroundSyncProgress.delete(accountId);
       // If removing current account, switch to primary or first
       let newCurrentId = state.currentAccountId;
       if (state.currentAccountId === accountId) {
@@ -1012,7 +991,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         accounts: newAccounts,
         currentAccountId: newCurrentId,
         syncStatuses: newSyncStatuses,
-        backgroundSyncProgress: newBackgroundSyncProgress,
         emails: remainingEmails,
         sentEmails: remainingSentEmails,
         localDrafts: remainingLocalDrafts,
@@ -1087,15 +1065,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Prefetch actions
   setPrefetchProgress: (progress) => set({ prefetchProgress: progress }),
-
-  // Background sync actions
-  setBackgroundSyncProgress: (progress) =>
-    set((state) => {
-      const newProgress = new Map(state.backgroundSyncProgress);
-      newProgress.set(progress.accountId, progress);
-      return { backgroundSyncProgress: newProgress };
-    }),
-  getBackgroundSyncProgress: (accountId) => get().backgroundSyncProgress.get(accountId),
 
   // Initial sync progress actions
   setSyncProgress: (accountId, progress) =>
@@ -1451,7 +1420,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Agent actions
   setAgentPaletteOpen: (open) => set({ isAgentPaletteOpen: open }),
-  toggleAgentsSidebar: () => set((state) => ({ isAgentsSidebarOpen: !state.isAgentsSidebarOpen })),
   setSelectedAgentIds: (ids) => set({ selectedAgentIds: ids }),
   setDefaultAgentIds: (ids) => set({ defaultAgentIds: ids }),
   setAvailableProviders: (providers) => set({ availableProviders: providers }),
@@ -1677,7 +1645,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
 
-  completeAgentTask: (taskId, summary) =>
+  completeAgentTask: (taskId) =>
     set((state) => {
       const emailId = state.agentTaskIdMap[taskId];
       if (!emailId) return {};
@@ -1685,20 +1653,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const task = state.agentTasks[emailId];
       if (!task || task.status === "completed") return {};
 
-      const entry: AgentTaskHistoryEntry = {
-        taskId: task.taskId,
-        providerIds: task.providerIds,
-        prompt: task.prompt,
-        timestamp: Date.now(),
-        status: "completed",
-        summary,
-      };
       return {
         agentTasks: {
           ...state.agentTasks,
           [emailId]: { ...task, status: "completed" },
         },
-        agentTaskHistory: [...state.agentTaskHistory, entry],
         // Keep globalAgentTaskKey so the user can return to the completed task
         // from the inbox view (Esc back to no-email-selected state).
       };
@@ -1712,19 +1671,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const task = state.agentTasks[emailId];
       if (!task || task.status === "cancelled" || task.status === "completed") return {};
 
-      const entry: AgentTaskHistoryEntry = {
-        taskId: task.taskId,
-        providerIds: task.providerIds,
-        prompt: task.prompt,
-        timestamp: Date.now(),
-        status: "cancelled",
-      };
       return {
         agentTasks: {
           ...state.agentTasks,
           [emailId]: { ...task, status: "cancelled" },
         },
-        agentTaskHistory: [...state.agentTaskHistory, entry],
         // Keep globalAgentTaskKey so the user can return to the cancelled task
       };
     }),
@@ -1821,58 +1772,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 // Expose store for E2E tests
 if (typeof window !== "undefined") {
   (window as unknown as Record<string, unknown>).__ZUSTAND_STORE__ = useAppStore;
-}
-
-/**
- * Collect a safe snapshot of app state for crash reporting.
- * Only includes aggregate/boolean values — no PII, no account IDs, no email content.
- */
-export function getAppStateSnapshot(): Record<string, unknown> {
-  const s = useAppStore.getState();
-  const state: Record<string, unknown> = {};
-
-  state.email_count = s.emails.length;
-  state.has_selected_email = s.selectedEmailId != null;
-  state.has_selected_thread = s.selectedThreadId != null;
-  state.account_count = s.accounts.length;
-  state.is_loading = s.isLoading;
-  state.is_analyzing = s.isAnalyzing;
-  state.has_error = s.error != null;
-  state.show_settings = s.showSettings;
-  state.view_mode = s.viewMode;
-  state.is_online = s.isOnline;
-  state.is_search_open = s.isSearchOpen;
-  state.has_active_query = s.activeSearchQuery != null;
-  state.compose_state = s.composeState ? "open" : null;
-  state.is_inline_reply_open = s.isInlineReplyOpen;
-
-  // Aggregate sync status counts only — no per-account IDs
-  const syncValues = [...s.syncStatuses.values()];
-  state.sync_account_count = syncValues.length;
-  state.sync_status_summary = {
-    syncing: syncValues.filter((v) => v === "syncing").length,
-    idle: syncValues.filter((v) => v === "idle").length,
-    error: syncValues.filter((v) => v === "error").length,
-  };
-
-  state.prefetch = {
-    status: s.prefetchProgress.status,
-    queue_length: s.prefetchProgress.queueLength,
-    processed: s.prefetchProgress.processed,
-  };
-
-  if (s.outboxStats) {
-    state.outbox = {
-      pending: s.outboxStats.pending,
-      sending: s.outboxStats.sending,
-      failed: s.outboxStats.failed,
-      total: s.outboxStats.total,
-    };
-  }
-
-  state.expired_account_count = s.expiredAccountIds.size;
-
-  return state;
 }
 
 // Check if an email is sent by the user (not received)
@@ -2247,7 +2146,7 @@ export function useSplitFilteredThreads() {
   );
 }
 
-export const selectSplitFilteredThreads = memoizeLast(
+const selectSplitFilteredThreads = memoizeLast(
   (
     baseResult: ReturnType<typeof selectThreadedEmails>,
     allSplits: AppState["splits"],
@@ -2412,30 +2311,3 @@ export const selectSplitFilteredThreads = memoizeLast(
     };
   },
 );
-
-// Legacy selector for backwards compatibility
-export function useFilteredEmails() {
-  const emails = useAppStore((state) => state.emails);
-  const showSkipped = useAppStore((state) => state.showSkipped);
-
-  // Sort by date (most recent first)
-  const sortedEmails = [...emails].sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
-  );
-
-  // Separate emails by category
-  const needsReply = sortedEmails.filter(
-    (e) => e.analysis?.needsReply && e.draft?.status !== "created",
-  );
-  const done = sortedEmails.filter((e) => e.analysis?.needsReply && e.draft?.status === "created");
-  const skipped = sortedEmails.filter((e) => e.analysis && !e.analysis.needsReply);
-  const unanalyzed = sortedEmails.filter((e) => !e.analysis);
-
-  return {
-    needsReply,
-    done,
-    skipped: showSkipped ? skipped : [],
-    skippedCount: skipped.length,
-    unanalyzed,
-  };
-}

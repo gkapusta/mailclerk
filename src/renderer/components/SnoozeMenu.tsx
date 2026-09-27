@@ -89,7 +89,7 @@ const DAY_NAMES: Record<string, number> = {
  * - Month + day: "jan 15", "february 3", "dec 25"
  * - Time: "3pm", "3:30pm", "15:00" (combined with date or standalone for today/tomorrow)
  */
-export function parseSnoozeText(input: string): number | null {
+function parseSnoozeText(input: string): number | null {
   const text = input.trim().toLowerCase();
   if (!text) return null;
 

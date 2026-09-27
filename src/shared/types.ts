@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // Attachment metadata (extracted from Gmail MIME parts)
-export const AttachmentMetaSchema = z.object({
+const AttachmentMetaSchema = z.object({
   id: z.string(),
   filename: z.string(),
   mimeType: z.string(),
@@ -182,17 +182,6 @@ export const DraftResultSchema = z.object({
 
 export type DraftResult = z.infer<typeof DraftResultSchema>;
 
-// Processing result for a single email
-export const ProcessingResultSchema = z.object({
-  emailId: z.string(),
-  subject: z.string(),
-  from: z.string(),
-  analysis: AnalysisResultSchema,
-  draft: DraftResultSchema.optional(),
-});
-
-export type ProcessingResult = z.infer<typeof ProcessingResultSchema>;
-
 // Default prompts
 // The user-editable analysis prompt contains only the behavioral rules.
 // The JSON output format is appended automatically by EmailAnalyzer.
@@ -284,7 +273,7 @@ Steps:
 Pass relevant research findings to generateDraft in the instructions parameter — for example, who the sender is, their role, and any important history. Keep research proportional to the email's complexity: a simple question doesn't need extensive background research.`;
 
 // EA (Executive Assistant) configuration
-export const EAConfigSchema = z.object({
+const EAConfigSchema = z.object({
   enabled: z.boolean(),
   email: z.string().optional(),
   name: z.string().optional(),
@@ -293,7 +282,7 @@ export const EAConfigSchema = z.object({
 export type EAConfig = z.infer<typeof EAConfigSchema>;
 
 // Calendaring analysis result
-export const CalendaringResultSchema = z.object({
+const CalendaringResultSchema = z.object({
   hasSchedulingContext: z.boolean(),
   action: z.enum(["defer_to_ea", "suggest_times", "none"]),
   reason: z.string(),
@@ -314,11 +303,9 @@ export const GeneratedDraftResponseSchema = z.object({
 export type GeneratedDraftResponse = z.infer<typeof GeneratedDraftResponseSchema>;
 
 // Auto-draft configuration
-export const AutoDraftConfigSchema = z.object({
+const AutoDraftConfigSchema = z.object({
   enabled: z.boolean(),
 });
-
-export type AutoDraftConfig = z.infer<typeof AutoDraftConfigSchema>;
 
 // Theme preference
 export type ThemePreference = "light" | "dark" | "system";
@@ -327,7 +314,7 @@ export type ThemePreference = "light" | "dark" | "system";
 export type InboxDensity = "default" | "compact";
 
 // Email signature
-export const SignatureSchema = z.object({
+const SignatureSchema = z.object({
   id: z.string(),
   name: z.string(),
   bodyHtml: z.string(),
@@ -358,7 +345,7 @@ const McpSseConfigSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
 });
 
-export const McpServerConfigSchema = z
+const McpServerConfigSchema = z
   .discriminatedUnion("type", [
     McpHttpConfigSchema,
     McpSseConfigSchema,
@@ -369,7 +356,7 @@ export const McpServerConfigSchema = z
 
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 
-export const CliToolConfigSchema = z.object({
+const CliToolConfigSchema = z.object({
   command: z.string().min(1),
   instructions: z.string().default(""),
 });
@@ -388,7 +375,7 @@ export const MODEL_TIER_LABELS: Record<ModelTier, string> = {
 };
 
 // Per-feature model configuration
-export const ModelConfigSchema = z.object({
+const ModelConfigSchema = z.object({
   analysis: ModelTierSchema.default("sonnet"),
   drafts: ModelTierSchema.default("sonnet"),
   refinement: ModelTierSchema.default("sonnet"),
@@ -452,7 +439,7 @@ export const DEFAULT_OPENROUTER_FEATURE_MODELS: Partial<Record<keyof ModelConfig
   summary: "google/gemini-2.5-flash-lite",
 };
 
-export const CLAUDE_SUBSCRIPTION_TIER_MODELS: Record<ModelTier, string> = {
+const CLAUDE_SUBSCRIPTION_TIER_MODELS: Record<ModelTier, string> = {
   haiku: "haiku",
   sonnet: "sonnet",
   opus: "opus",
@@ -461,7 +448,7 @@ export const CLAUDE_SUBSCRIPTION_TIER_MODELS: Record<ModelTier, string> = {
 // Codex keeps whatever model the user's plan/config selects; tiers only vary
 // reasoning effort. The effort is encoded in the model string so the rest of
 // the app can keep treating "model" as one opaque string per feature.
-export const CODEX_TIER_EFFORT: Record<ModelTier, "low" | "medium" | "high"> = {
+const CODEX_TIER_EFFORT: Record<ModelTier, "low" | "medium" | "high"> = {
   haiku: "low",
   sonnet: "medium",
   opus: "high",
@@ -517,19 +504,19 @@ export const DEFAULT_FEATURE_PROVIDERS: Record<keyof ModelConfig, LlmProvider> =
 // Search backends for sender lookup. "llm" uses the senderLookup feature's
 // backend with its native web search; "exa" hits Exa's /search endpoint and
 // then sends the results to the senderLookup LLM for extraction only.
-export const SENDER_LOOKUP_PROVIDERS = ["llm", "exa"] as const;
+const SENDER_LOOKUP_PROVIDERS = ["llm", "exa"] as const;
 export const SenderLookupProviderSchema = z.enum(SENDER_LOOKUP_PROVIDERS);
 export type SenderLookupProvider = z.infer<typeof SenderLookupProviderSchema>;
 
 /** Jev model slug on OpenRouter. */
-export const DEFAULT_JEV_MODEL = "typesafe/jev-1.13";
+const DEFAULT_JEV_MODEL = "typesafe/jev-1.13";
 
 /**
  * Triage classifier. With engine "jev", every email is first asked to Jev;
  * answers with p(yes) >= yesThreshold or <= noThreshold are final, anything
  * in between escalates to the analysis LLM backend.
  */
-export const ClassifierConfigSchema = z.object({
+const ClassifierConfigSchema = z.object({
   engine: z.enum(["jev", "llm"]).default("jev"),
   jevModel: z.string().default(DEFAULT_JEV_MODEL),
   yesThreshold: z.number().min(0.5).max(1).default(0.85),
@@ -615,7 +602,7 @@ export function agentRuntimeForProvider(provider: LlmProvider): AgentRuntimeId {
 }
 
 /** Backend + model one agent run uses. */
-export interface AgentRoute {
+interface AgentRoute {
   provider: LlmProvider;
   model: string;
 }
@@ -699,7 +686,7 @@ export const GmailDraftSchema = z.object({
 export type GmailDraft = z.infer<typeof GmailDraftSchema>;
 
 // Attachment for composing/sending (file path or buffer)
-export type ComposeAttachment = {
+type ComposeAttachment = {
   filename: string;
   mimeType: string;
   path?: string; // local file path
@@ -783,14 +770,6 @@ export type LocalDraft = z.infer<typeof LocalDraftSchema>;
 // Compose mode for the UI
 export type ComposeMode = "new" | "reply" | "reply-all" | "forward";
 
-// Compose request from UI
-export type ComposeRequest = {
-  mode: ComposeMode;
-  accountId: string;
-  replyToEmailId?: string;
-  draftId?: string;
-};
-
 // Reply info extracted from an email
 export type ReplyInfo = {
   to: string[];
@@ -803,15 +782,6 @@ export type ReplyInfo = {
   originalBody: string; // Raw original email HTML for display in compose
   attribution: string; // "On [date], [person] wrote:" or forward header
   forwardedAttachments?: AttachmentMeta[]; // Original attachments when forwarding
-};
-
-// Style sample extracted from sent emails
-export type StyleSample = {
-  id: number;
-  sentEmailId: string;
-  context: "business" | "casual" | "technical";
-  characteristics: string[];
-  samplePhrases: string[];
 };
 
 // Correspondent profile for style learning (per-recipient formality)
@@ -828,18 +798,13 @@ export type CorrespondentProfile = {
 };
 
 // Agent memory (persistent preference for draft generation)
-export const MemoryScopeSchema = z.enum(["global", "person", "domain", "category"]);
+const MemoryScopeSchema = z.enum(["global", "person", "domain", "category"]);
 export type MemoryScope = z.infer<typeof MemoryScopeSchema>;
 
-export const MemorySourceSchema = z.enum([
-  "manual",
-  "refinement",
-  "draft-edit",
-  "priority-override",
-]);
+const MemorySourceSchema = z.enum(["manual", "refinement", "draft-edit", "priority-override"]);
 export type MemorySource = z.infer<typeof MemorySourceSchema>;
 
-export const MemoryTypeSchema = z.enum(["drafting", "analysis"]);
+const MemoryTypeSchema = z.enum(["drafting", "analysis"]);
 export type MemoryType = z.infer<typeof MemoryTypeSchema>;
 
 export const MemorySchema = z.object({
@@ -930,41 +895,6 @@ export const InboxSplitSchema = z.object({
 
 export type InboxSplit = z.infer<typeof InboxSplitSchema>;
 
-// IPC channel types
-export type IpcChannels = {
-  // Gmail operations
-  "gmail:fetch-unread": { maxResults?: number; accountId?: string };
-  "gmail:create-draft": {
-    emailId: string;
-    body: string;
-    cc?: string[];
-    bcc?: string[];
-    accountId?: string;
-  };
-  "gmail:get-email": { emailId: string };
-
-  // Analysis operations
-  "analysis:analyze": { emailId: string };
-  "analysis:analyze-batch": { emailIds: string[] };
-
-  // Draft operations
-  "drafts:generate": { emailId: string };
-  "drafts:save": { emailId: string; body: string };
-  "drafts:refine": { emailId: string; currentDraft: string; critique: string };
-
-  // Style operations
-  "style:get-context": { toAddress: string };
-  "style:infer": void;
-
-  // Settings operations
-  "settings:get": void;
-  "settings:set": Partial<Config>;
-  "settings:get-prompts": void;
-  "settings:set-prompts": { analysisPrompt?: string; draftPrompt?: string; stylePrompt?: string };
-  "settings:get-ea": void;
-  "settings:set-ea": EAConfig;
-};
-
 // IPC response wrapper
 export type IpcResponse<T> =
   | { success: true; data: T }
@@ -989,35 +919,11 @@ export interface OnboardingSyncResult {
 // Outbox Types (for offline sending)
 // ============================================
 
-export type OutboxStatus = "pending" | "sending" | "sent" | "failed";
-export type OutboxType = "send" | "reply";
-
 export type OutboxStats = {
   pending: number;
   sending: number;
   failed: number;
   total: number;
-};
-
-export type OutboxItem = {
-  id: string;
-  accountId: string;
-  type: OutboxType;
-  threadId?: string;
-  to: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject: string;
-  bodyHtml: string;
-  bodyText?: string;
-  inReplyTo?: string;
-  references?: string;
-  status: OutboxStatus;
-  errorMessage?: string;
-  retryCount: number;
-  createdAt: number;
-  updatedAt: number;
-  sentAt?: number;
 };
 
 // ============================================
@@ -1037,7 +943,7 @@ export type SnoozedEmail = {
 // Scheduled Send Types
 // ==============================================
 
-export type ScheduledMessageStatus = "scheduled" | "sending" | "sent" | "failed" | "cancelled";
+type ScheduledMessageStatus = "scheduled" | "sending" | "sent" | "failed" | "cancelled";
 
 export type ScheduledMessage = {
   id: string;
@@ -1063,23 +969,4 @@ export type ScheduledMessage = {
 export type ScheduledMessageStats = {
   scheduled: number;
   total: number;
-};
-
-// App state for Zustand
-export type AppState = {
-  emails: DashboardEmail[];
-  selectedEmailId: string | null;
-  isLoading: boolean;
-  isAnalyzing: boolean;
-  error: string | null;
-  showSkipped: boolean;
-
-  // Actions
-  setEmails: (emails: DashboardEmail[]) => void;
-  setSelectedEmailId: (id: string | null) => void;
-  setLoading: (loading: boolean) => void;
-  setAnalyzing: (analyzing: boolean) => void;
-  setError: (error: string | null) => void;
-  setShowSkipped: (show: boolean) => void;
-  updateEmail: (id: string, updates: Partial<DashboardEmail>) => void;
 };

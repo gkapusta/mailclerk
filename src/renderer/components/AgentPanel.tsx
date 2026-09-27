@@ -1043,5 +1043,3 @@ export const AgentTabContent = memo(function AgentTabContent({ emailId }: { emai
     </div>
   );
 });
-
-export default AgentTabContent;

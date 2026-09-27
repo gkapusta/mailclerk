@@ -40,7 +40,7 @@ export interface SubscriptionResult {
 }
 
 /** Flatten Anthropic-style system param (string | TextBlockParam[]) to plain text. */
-export function flattenSystemPrompt(system: MessageCreateParamsNonStreaming["system"]): string {
+function flattenSystemPrompt(system: MessageCreateParamsNonStreaming["system"]): string {
   if (!system) return "";
   if (typeof system === "string") return system;
   return system
@@ -64,7 +64,7 @@ function flattenContent(
  * unchanged; anything longer becomes a labelled transcript ending with the
  * final user turn, which is what the model is asked to answer.
  */
-export function flattenMessages(messages: MessageCreateParamsNonStreaming["messages"]): string {
+function flattenMessages(messages: MessageCreateParamsNonStreaming["messages"]): string {
   if (messages.length === 1 && messages[0].role === "user") {
     return flattenContent(messages[0].content);
   }
@@ -74,7 +74,7 @@ export function flattenMessages(messages: MessageCreateParamsNonStreaming["messa
   return `Continue this conversation. Reply to the final user turn only.\n\n${turns.join("\n\n")}`;
 }
 
-export function synthesizeMessage(args: {
+function synthesizeMessage(args: {
   text: string;
   model: string;
   inputTokens: number;

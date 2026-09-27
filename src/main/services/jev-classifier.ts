@@ -28,7 +28,7 @@ import { createLogger } from "./logger";
 
 const log = createLogger("jev");
 
-export type JevDecision =
+type JevDecision =
   | { outcome: "yes"; p: number; model: string }
   | { outcome: "no"; p: number; model: string }
   | { outcome: "unsure"; p: number; model: string };
@@ -51,19 +51,12 @@ export function jevSettingsFrom(config: ClassifierConfig): JevSettings | null {
   };
 }
 
-/** The slice of TypeSafeClient this module uses; tests inject a fake. */
+/** The slice of TypeSafeClient this module uses. */
 type SystemOneClient = Pick<TypeSafeClient, "systemOne">;
 
 let _client: { key: string; client: SystemOneClient } | null = null;
-let _testClient: SystemOneClient | null = null;
-
-/** Replace the Jev client for testing. Pass null to reset. */
-export function _setJevClientForTesting(client: SystemOneClient | null): void {
-  _testClient = client;
-}
 
 function getClient(apiKey: string): SystemOneClient {
-  if (_testClient) return _testClient;
   if (_client?.key !== apiKey) {
     _client = {
       key: apiKey,
@@ -80,7 +73,7 @@ const UsageWithCostSchema = z.object({
   cost: z.number().optional(),
 });
 
-export function decide(p: number, settings: JevSettings, model: string): JevDecision {
+function decide(p: number, settings: JevSettings, model: string): JevDecision {
   if (p >= settings.yesThreshold) return { outcome: "yes", p, model };
   if (p <= settings.noThreshold) return { outcome: "no", p, model };
   return { outcome: "unsure", p, model };
@@ -142,19 +135,6 @@ async function runJev(args: {
     log.warn({ err: error, caller: args.caller }, "Jev call failed");
     throw error;
   }
-}
-
-/** Ask one yes/no question about `state`. Throws on transport/API errors. */
-export async function askJev(args: {
-  settings: JevSettings;
-  state: EntryType;
-  question: NoulQuestion;
-  caller: string;
-  emailId?: string;
-  accountId?: string;
-}): Promise<JevDecision> {
-  const { model, answers } = await runJev({ ...args, questions: { answer: args.question } });
-  return decide(NoulAnswerSchema.parse(answers.answer).noul, args.settings, model);
 }
 
 export interface TriageAnswers {
@@ -223,7 +203,7 @@ export function headerContainsAddress(header: string | undefined, address: strin
     .includes(address.toLowerCase());
 }
 
-export const NEEDS_REPLY_QUESTION: NoulQuestion = {
+const NEEDS_REPLY_QUESTION: NoulQuestion = {
   type: "noul",
   instructions:
     "Does the sender of `message` expect the user (the person at `user_email`) to write a reply?",
@@ -252,7 +232,7 @@ export const NEEDS_REPLY_QUESTION: NoulQuestion = {
  * literally, so the custom text goes in its own named field rather than being
  * merged into the question.
  */
-export function withCustomRules(question: NoulQuestion, customRules: string | null): NoulQuestion {
+function withCustomRules(question: NoulQuestion, customRules: string | null): NoulQuestion {
   if (!customRules) return question;
   return {
     ...question,

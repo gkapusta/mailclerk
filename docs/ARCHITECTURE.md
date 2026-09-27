@@ -130,7 +130,6 @@ src/main/agents/
 ├── orchestrator.ts          # Claude Agent SDK orchestration
 ├── agent-worker.ts          # Worker thread for agent execution
 ├── permission-gate.ts       # Tool call approval logic
-├── audit-log.ts             # Writes to agent_audit_log table
 ├── types.ts                 # AgentContext, AgentTask interfaces
 ├── providers/
 │   ├── registry.ts                    # Provider registry

@@ -59,7 +59,7 @@ export function unregisterExtensionPanels(extensionId: string): void {
 /**
  * Get a registered panel component
  */
-export function getPanelComponent(extensionId: string, panelId: string): PanelComponent | null {
+function getPanelComponent(extensionId: string, panelId: string): PanelComponent | null {
   const key = `${extensionId}:${panelId}`;
   return panelComponentRegistry.get(key) ?? null;
 }
@@ -111,26 +111,6 @@ export function ExtensionPanelSlot({
           enrichment={enrichment}
           isLoading={isLoading}
         />
-      </div>
-    </div>
-  );
-}
-
-/**
- * Loading placeholder for panels
- */
-export function ExtensionPanelLoading(): React.ReactElement {
-  return (
-    <div className="flex flex-col overflow-hidden">
-      <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
-        <div className="h-3 bg-gray-200 dark:bg-gray-600 rounded animate-pulse w-16" />
-      </div>
-      <div className="flex-1 p-4">
-        <div className="space-y-3">
-          <div className="h-12 bg-gray-100 dark:bg-gray-700 rounded animate-pulse" />
-          <div className="h-4 bg-gray-100 dark:bg-gray-700 rounded animate-pulse w-3/4" />
-          <div className="h-4 bg-gray-100 dark:bg-gray-700 rounded animate-pulse w-1/2" />
-        </div>
       </div>
     </div>
   );

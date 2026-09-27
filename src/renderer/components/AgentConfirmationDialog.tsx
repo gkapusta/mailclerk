@@ -98,5 +98,3 @@ export function AgentConfirmationDialog({
     </div>
   );
 }
-
-export default AgentConfirmationDialog;

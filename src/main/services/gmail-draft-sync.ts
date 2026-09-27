@@ -27,7 +27,7 @@ const log = createLogger("gmail-draft-sync");
  *
  * Fire-and-forget safe — never throws.
  */
-export async function syncDraftToGmail(
+async function syncDraftToGmail(
   emailId: string,
   body: string,
   cc?: string[],

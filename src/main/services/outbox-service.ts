@@ -18,7 +18,7 @@ import { createLogger } from "./logger";
 const log = createLogger("outbox");
 
 // Type for the message payload to queue
-export type OutboxMessage = {
+type OutboxMessage = {
   accountId: string;
   type: "send" | "reply";
   threadId?: string;

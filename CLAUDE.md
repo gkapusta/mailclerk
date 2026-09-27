@@ -189,7 +189,7 @@ src/
 │       ├── calendaring-agent.ts # Scheduling detection
 │       ├── sender-lookup.ts     # Web search for sender info
 │       ├── prefetch-service.ts  # Background prefetching
-│       └── style-indexer.ts     # Writing style extraction
+│       └── style-profiler.ts    # Writing style extraction
 ├── renderer/
 │   ├── App.tsx                  # Main app, account switching
 │   ├── components/

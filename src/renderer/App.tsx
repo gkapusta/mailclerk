@@ -7,7 +7,6 @@ import {
   type Account,
   type SyncStatus,
   type PrefetchProgress,
-  type BackgroundSyncProgress,
 } from "./store";
 import { EmailList } from "./components/EmailList";
 import { EmailDetail } from "./components/EmailDetail";
@@ -17,7 +16,6 @@ import { SetupWizard } from "./components/SetupWizard";
 import { SearchBar } from "./components/SearchBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentCommandPalette } from "./components/AgentCommandPalette";
-import { AgentsSidebar } from "./components/AgentsSidebar";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { KeyboardHints } from "./components/KeyboardHints";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -708,7 +706,6 @@ export default function App() {
   const isCommandPaletteOpen = useAppStore((s) => s.isCommandPaletteOpen);
   const isFindBarOpen = useAppStore((s) => s.isFindBarOpen);
   const isAgentPaletteOpen = useAppStore((s) => s.isAgentPaletteOpen);
-  const isAgentsSidebarOpen = useAppStore((s) => s.isAgentsSidebarOpen);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeSearchQuery = useAppStore((s) => s.activeSearchQuery);
   const _activeSearchResults = useAppStore((s) => s.activeSearchResults);
@@ -732,7 +729,6 @@ export default function App() {
   const setSyncProgress = useAppStore((s) => s.setSyncProgress);
   const syncStatuses = useAppStore((s) => s.syncStatuses);
   const setPrefetchProgress = useAppStore((s) => s.setPrefetchProgress);
-  const setBackgroundSyncProgress = useAppStore((s) => s.setBackgroundSyncProgress);
   const openCompose = useAppStore((s) => s.openCompose);
   const openSearch = useAppStore((s) => s.openSearch);
   const closeSearch = useAppStore((s) => s.closeSearch);
@@ -1230,22 +1226,8 @@ export default function App() {
         const emailId = updated.agentTaskIdMap[taskId];
         const task = emailId ? updated.agentTasks[emailId] : undefined;
         if (task?.status === "completed") {
-          updated.completeAgentTask(taskId, event.summary);
+          updated.completeAgentTask(taskId);
         }
-      }
-    });
-
-    // Listen for background sync progress (all-mail sync for local search)
-    window.api.backgroundSync.onProgress((progress: BackgroundSyncProgress) => {
-      setBackgroundSyncProgress(progress);
-      // Log progress for debugging
-      if (progress.status === "running" && progress.synced % 100 === 0) {
-        console.log(`[BackgroundSync] ${progress.accountId}: ${progress.synced}/${progress.total}`);
-      }
-      if (progress.status === "completed") {
-        console.log(
-          `[BackgroundSync] ${progress.accountId}: Completed - ${progress.synced} emails synced`,
-        );
       }
     });
 
@@ -1322,7 +1304,6 @@ export default function App() {
       cancelPendingFlush();
       window.api.sync.removeAllListeners();
       window.api.prefetch.removeAllListeners();
-      window.api.backgroundSync.removeAllListeners();
       window.api.auth.removeAllListeners();
       window.api.network.removeAllListeners();
       window.api.outbox.removeAllListeners();
@@ -1335,7 +1316,6 @@ export default function App() {
     setSyncStatus,
     setSyncProgress,
     setPrefetchProgress,
-    setBackgroundSyncProgress,
     addExpiredAccount,
     addExtensionAuthRequired,
     addAgentAuthRequired,
@@ -2246,9 +2226,6 @@ export default function App() {
 
       {/* Main content */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Agents sidebar (collapsible left panel) */}
-        {isAgentsSidebarOpen && <AgentsSidebar />}
-
         {/* Search results view (shown when search is active and not viewing a specific email) */}
         {activeSearchQuery && viewMode !== "full" && <SearchResultsView />}
 

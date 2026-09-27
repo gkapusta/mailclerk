@@ -15,7 +15,7 @@ interface MentionListProps {
   command: (item: ContactSuggestion) => void;
 }
 
-export interface MentionListRef {
+interface MentionListRef {
   onKeyDown: (props: { event: KeyboardEvent }) => boolean;
 }
 

@@ -897,5 +897,3 @@ export function ComposeEditor({
     </div>
   );
 }
-
-export default ComposeEditor;

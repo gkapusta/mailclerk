@@ -12,22 +12,20 @@ import type { DashboardEmail } from "./types";
 // - AgentProvider interfaces
 // Do NOT bump for: UI changes, internal refactors, new features that don't
 // touch the extension surface, or adding optional fields to existing interfaces.
-export const EXTENSION_API_VERSION = 1;
+const EXTENSION_API_VERSION = 1;
 
 // =============================================================================
 // Extension Manifest Schema (read from package.json's "mailExtension" field)
 // =============================================================================
 
-export const SidebarPanelContributionSchema = z.object({
+const SidebarPanelContributionSchema = z.object({
   id: z.string(),
   title: z.string(),
   priority: z.number().default(50), // Higher = shows first
   scope: z.enum(["sender", "email"]).default("sender"), // "sender" = needs sender info only, "email" = needs full email body
 });
 
-export type SidebarPanelContribution = z.infer<typeof SidebarPanelContributionSchema>;
-
-export const SettingDefinitionSchema = z.object({
+const SettingDefinitionSchema = z.object({
   id: z.string(),
   type: z.enum(["boolean", "string", "number"]),
   default: z.union([z.boolean(), z.string(), z.number()]),
@@ -40,14 +38,12 @@ export const SettingDefinitionSchema = z.object({
 
 export type SettingDefinition = z.infer<typeof SettingDefinitionSchema>;
 
-export const ExtensionContributesSchema = z.object({
+const ExtensionContributesSchema = z.object({
   sidebarPanels: z.array(SidebarPanelContributionSchema).optional(),
   settings: z.array(SettingDefinitionSchema).optional(),
 });
 
-export type ExtensionContributes = z.infer<typeof ExtensionContributesSchema>;
-
-export const EnginesSchema = z.object({
+const EnginesSchema = z.object({
   mailClient: z.string().default(">=1"), // semver range against EXTENSION_API_VERSION
 });
 
@@ -209,16 +205,6 @@ export interface EnrichmentProvider {
 }
 
 /**
- * Props passed to sidebar panel components
- */
-export interface SidebarPanelProps {
-  email: DashboardEmail;
-  threadEmails: DashboardEmail[];
-  enrichment: EnrichmentData | null;
-  isLoading: boolean;
-}
-
-/**
  * Sidebar panel registration
  */
 export interface SidebarPanelRegistration {
@@ -233,7 +219,7 @@ export interface SidebarPanelRegistration {
 /**
  * Badge to display on email list items
  */
-export interface EmailBadge {
+interface EmailBadge {
   id: string;
   extensionId: string;
   label: string;
@@ -324,22 +310,6 @@ export interface LoadedExtension {
   module: ExtensionModule | null;
   context: ExtensionContext;
   isActive: boolean;
-}
-
-export interface ExtensionEnrichmentRecord {
-  emailId: string;
-  extensionId: string;
-  panelId: string;
-  data: string; // JSON stringified
-  expiresAt: number | null;
-  createdAt: number;
-}
-
-export interface ExtensionStorageRecord {
-  extensionId: string;
-  key: string;
-  value: string; // JSON stringified
-  updatedAt: number;
 }
 
 // =============================================================================

@@ -211,7 +211,7 @@ export function runMigrations(db: DatabaseInstance): void {
 
 // Add new migrations here. Version numbers must be sequential.
 // Existing databases get version 0 (baseline) on first run.
-export const NUMBERED_MIGRATIONS: Migration[] = [
+const NUMBERED_MIGRATIONS: Migration[] = [
   {
     version: 1,
     name: "add_llm_calls_table",

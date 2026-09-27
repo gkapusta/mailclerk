@@ -25,10 +25,7 @@ function extractEmailAddress(fromField: string): string {
 }
 
 // Evaluate a split condition against an email
-export function evaluateCondition(
-  email: DashboardEmail,
-  condition: InboxSplit["conditions"][0],
-): boolean {
+function evaluateCondition(email: DashboardEmail, condition: InboxSplit["conditions"][0]): boolean {
   let matches = false;
   switch (condition.type) {
     case "from": {
@@ -72,7 +69,7 @@ export function evaluateCondition(
 
 // Check if a thread matches a split's conditions.
 // Takes the email to evaluate against (typically the latest email in the thread).
-export function emailMatchesSplit(email: DashboardEmail, split: InboxSplit): boolean {
+function emailMatchesSplit(email: DashboardEmail, split: InboxSplit): boolean {
   const results = split.conditions.map((c) => evaluateCondition(email, c));
   return split.conditionLogic === "and" ? results.every(Boolean) : results.some(Boolean);
 }

@@ -7,7 +7,7 @@
 import type { MemoryScope } from "../../shared/types";
 
 /** Valid memory scopes in narrowest→broadest order */
-export const VALID_MEMORY_SCOPES: readonly MemoryScope[] = [
+const VALID_MEMORY_SCOPES: readonly MemoryScope[] = [
   "person",
   "domain",
   "category",

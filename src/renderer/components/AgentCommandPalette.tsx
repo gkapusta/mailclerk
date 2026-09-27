@@ -152,7 +152,7 @@ function fuzzyMatch(text: string, query: string): boolean {
 }
 
 /** Sentinel key used in the store for agent tasks that aren't tied to any specific email. */
-export const GLOBAL_AGENT_KEY = "__global__";
+const GLOBAL_AGENT_KEY = "__global__";
 
 interface AgentCommandPaletteProps {
   isOpen: boolean;
@@ -573,5 +573,3 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
     </div>
   );
 }
-
-export default AgentCommandPalette;

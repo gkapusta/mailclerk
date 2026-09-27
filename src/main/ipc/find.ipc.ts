@@ -5,14 +5,7 @@ function getMainWindow(): BrowserWindow | null {
   return windows.length > 0 ? windows[0] : null;
 }
 
-// Shared find state — used by window.ts to intercept Enter in before-input-event.
-let lastFindText = "";
 let listenerAttached = false;
-
-export const findState = {
-  isActive: (): boolean => lastFindText !== "",
-  getText: (): string => lastFindText,
-};
 
 export function registerFindIpc(): void {
   function ensureListener(w: BrowserWindow): void {
@@ -28,7 +21,6 @@ export function registerFindIpc(): void {
 
     w.on("closed", () => {
       listenerAttached = false;
-      lastFindText = "";
     });
   }
 
@@ -41,7 +33,6 @@ export function registerFindIpc(): void {
       const w = getMainWindow();
       if (!w || !text) return;
       ensureListener(w);
-      lastFindText = text;
       w.webContents.findInPage(text, { forward: forward ?? true, findNext: true });
     },
   );
@@ -49,7 +40,6 @@ export function registerFindIpc(): void {
   ipcMain.on("find:stop", () => {
     const w = getMainWindow();
     if (!w) return;
-    lastFindText = "";
     w.webContents.stopFindInPage("clearSelection");
   });
 }

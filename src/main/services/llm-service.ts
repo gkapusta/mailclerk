@@ -87,7 +87,6 @@ export interface CreateOptions {
 // --- OpenRouter client ---
 let _openrouterApiKey: string | null = null;
 let _openrouterClient: Anthropic | null = null;
-let _testClient: Anthropic | null = null;
 
 /** Set the OpenRouter API key. Call at startup and whenever settings change it. */
 export function setOpenRouterApiKey(apiKey: string | undefined): void {
@@ -99,16 +98,7 @@ export function getOpenRouterApiKey(): string | null {
   return _openrouterApiKey;
 }
 
-/**
- * Replace the OpenRouter client for testing. Pass null to reset.
- * The mock must have a `messages.create()` method matching the SDK.
- */
-export function _setClientForTesting(client: unknown): void {
-  _testClient = client as Anthropic;
-}
-
 function getOpenRouterClient(): Anthropic {
-  if (_testClient) return _testClient;
   if (_openrouterClient) return _openrouterClient;
   if (!_openrouterApiKey) {
     throw new Error("OpenRouter API key not configured. Add it in Settings → AI.");

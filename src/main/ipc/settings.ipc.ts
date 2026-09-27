@@ -130,13 +130,13 @@ export function getConfig(): Config {
 }
 
 /** Get the resolved modelConfig, falling back to defaults for any missing keys. */
-export function getModelConfig(): ModelConfig {
+function getModelConfig(): ModelConfig {
   const config = getConfig();
   return { ...DEFAULT_MODEL_CONFIG, ...config.modelConfig };
 }
 
 /** Backend a feature runs on: the user's choice, else the fresh-install default. */
-export function getFeatureProvider(feature: keyof ModelConfig): LlmProvider {
+function getFeatureProvider(feature: keyof ModelConfig): LlmProvider {
   return getConfig().featureProviders?.[feature] ?? DEFAULT_FEATURE_PROVIDERS[feature];
 }
 
@@ -181,12 +181,12 @@ export function getAgentRoutes(feature: "agentChat" | "agentDrafter"): AgentRout
   };
 }
 
-export function getClassifierConfig(): ClassifierConfig {
+function getClassifierConfig(): ClassifierConfig {
   return { ...DEFAULT_CLASSIFIER_CONFIG, ...getConfig().classifier };
 }
 
 /** The user's auto labels, or the defaults until they edit them. */
-export function getLabels(): LabelDefinition[] {
+function getLabels(): LabelDefinition[] {
   return getConfig().labels ?? DEFAULT_LABELS;
 }
 

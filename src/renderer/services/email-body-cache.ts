@@ -207,7 +207,7 @@ function buildIframeHtml(
 </html>`;
 }
 
-export type SanitizedResult =
+type SanitizedResult =
   | {
       isHtml: true;
       htmlContent: string;

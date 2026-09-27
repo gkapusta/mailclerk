@@ -131,10 +131,6 @@ let _destinations: SonicBoom[] = [];
 // Once resolved at init, callers (and IPC consumers) can read this to find logs.
 let _activeLogPath: string | null = null;
 
-export function getActiveLogPath(): string | null {
-  return _activeLogPath;
-}
-
 // Validates writability by probing the directory with a synchronous write.
 // pino's SonicBoom opens the destination asynchronously and surfaces fd
 // failures via an 'error' event that we silently swallow (issue #97). Without
@@ -275,23 +271,6 @@ function initLogger(): Logger {
 export function createLogger(namespace: string): Logger {
   if (!_logger) _logger = initLogger();
   return _logger.child({ ns: namespace });
-}
-
-/**
- * Get the raw root logger (prefer createLogger for namespacing).
- */
-export function getRawLogger(): Logger {
-  if (!_logger) _logger = initLogger();
-  return _logger;
-}
-
-/**
- * Flush all pending log writes. Call before app exit.
- */
-export function flushLogs(): void {
-  if (_logger) {
-    _logger.flush();
-  }
 }
 
 /**

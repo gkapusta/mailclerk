@@ -505,36 +505,6 @@ const api = {
     },
   },
 
-  // Background sync for all-mail (enables local search)
-  backgroundSync: {
-    onProgress: (
-      callback: (progress: {
-        accountId: string;
-        status: string;
-        synced: number;
-        total: number;
-        error?: string;
-      }) => void,
-    ): void => {
-      ipcRenderer.on(
-        "background-sync:progress",
-        (
-          _: Electron.IpcRendererEvent,
-          progress: {
-            accountId: string;
-            status: string;
-            synced: number;
-            total: number;
-            error?: string;
-          },
-        ) => callback(progress),
-      );
-    },
-    removeAllListeners: (): void => {
-      ipcRenderer.removeAllListeners("background-sync:progress");
-    },
-  },
-
   // Inbox splits
   splits: {
     getAll: (): Promise<unknown> => ipcRenderer.invoke("splits:get-all"),

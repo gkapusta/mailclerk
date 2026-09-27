@@ -55,7 +55,7 @@ function countWords(text: string): number {
   return text.split(/\s+/).filter((w) => w.length > 0).length;
 }
 
-export function extractEmailSignals(bodyText: string): EmailSignals {
+function extractEmailSignals(bodyText: string): EmailSignals {
   const cleaned = stripPlainTextSignature(bodyText);
   return {
     greeting: detectGreeting(cleaned),
@@ -100,7 +100,7 @@ function mostCommon(values: string[]): string {
   return best;
 }
 
-export function computeCorrespondentProfile(
+function computeCorrespondentProfile(
   recipientEmail: string,
   accountId: string,
 ): CorrespondentProfile | null {

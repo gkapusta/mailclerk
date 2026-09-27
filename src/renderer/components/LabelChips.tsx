@@ -15,7 +15,7 @@ export const LABEL_CHIP_CLASSES: Record<LabelColor, string> = {
 };
 
 /** Applied labels in definition order; unknown ids (deleted labels) are skipped. */
-export function appliedLabels(
+function appliedLabels(
   classification: Classification,
   definitions: readonly LabelDefinition[],
 ): LabelDefinition[] {

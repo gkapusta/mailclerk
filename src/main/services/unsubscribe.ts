@@ -14,7 +14,7 @@ export type UnsubscribeResult =
  * `List-Unsubscribe: <mailto:...>, <https://...>` → parsed URLs, in header
  * order. Entries that aren't valid URLs are dropped.
  */
-export function parseListUnsubscribe(header: string): URL[] {
+function parseListUnsubscribe(header: string): URL[] {
   return [...header.matchAll(/<([^>]+)>/g)].flatMap((m) => {
     try {
       return [new URL(m[1].trim())];

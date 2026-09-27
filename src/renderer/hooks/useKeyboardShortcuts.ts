@@ -27,7 +27,7 @@ declare global {
 }
 
 /** Custom event for navigating between messages within a thread (n/p keys). */
-export type ThreadNavDirection = "next" | "prev";
+type ThreadNavDirection = "next" | "prev";
 export const THREAD_NAV_EVENT = "gmail-thread-nav";
 
 type KeyboardMode = "normal" | "compose" | "search";

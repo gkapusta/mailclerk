@@ -46,7 +46,7 @@ interface PrefetchTask {
   priority: number; // Lower = higher priority
 }
 
-export interface AgentDraftItem {
+interface AgentDraftItem {
   emailId: string;
   subject: string;
   from: string;

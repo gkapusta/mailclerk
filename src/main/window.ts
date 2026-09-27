@@ -88,7 +88,3 @@ export function createWindow(): BrowserWindow {
 
   return mainWindow;
 }
-
-export function getMainWindow(): BrowserWindow | null {
-  return mainWindow;
-}

@@ -102,28 +102,11 @@ export interface AgentProviderRun {
   pendingConfirmation?: PendingConfirmation;
 }
 
-export interface PendingConfirmation {
+interface PendingConfirmation {
   toolCallId: string;
   toolName: string;
   description: string;
   input: unknown;
-}
-
-export interface AgentTaskHistoryEntry {
-  taskId: string;
-  providerIds: string[];
-  prompt: string;
-  timestamp: number;
-  status: "completed" | "failed" | "cancelled";
-  summary?: string;
-}
-
-export interface RemoteConversationView {
-  providerId: string;
-  providerConversationId: string;
-  status: AgentTaskState;
-  lastSyncedAt: number;
-  messages: ScopedAgentEvent[];
 }
 
 /**

@@ -4,7 +4,6 @@ import type { AgentRoutes, McpServerConfig, CliToolConfig, LlmProvider } from ".
 // Re-export renderer-safe types from the shared module to maintain a single
 // source of truth across the IPC boundary.
 export type {
-  AgentTaskState,
   AgentEvent,
   ScopedAgentEvent,
   AgentProviderConfig,
@@ -77,13 +76,13 @@ export type AgentSessionStartFn = (args: {
   emailId?: string;
 }) => void;
 
-export interface AgentResumeParams {
+interface AgentResumeParams {
   taskId: string;
   providerTaskId: string;
   signal: AbortSignal;
 }
 
-export interface AgentToolDecisionParams {
+interface AgentToolDecisionParams {
   taskId: string;
   providerTaskId: string;
   toolCallId: string;
@@ -155,7 +154,7 @@ export type GmailProxyFn = (
 ) => Promise<unknown>;
 
 /** Result of a proxied net.fetch call through the main process. */
-export interface NetFetchResult {
+interface NetFetchResult {
   status: number;
   headers: Record<string, string>;
   body: string;
@@ -184,7 +183,7 @@ export interface AgentFrameworkConfig {
   cliTools?: CliToolConfig[];
 }
 
-export interface ProviderSettings {
+interface ProviderSettings {
   enabled?: boolean;
   enabledTools?: string[];
   maxRiskLevel?: number;
