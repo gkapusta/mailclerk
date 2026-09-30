@@ -299,6 +299,8 @@ interface BackendResult {
   costCents: number;
 }
 
+const THINKING_HEADROOM_TOKENS = 8000;
+
 async function callBackend(
   params: MessageCreateParamsNonStreaming,
   options: CreateOptions,
@@ -306,9 +308,15 @@ async function callBackend(
 ): Promise<BackendResult> {
   switch (options.provider) {
     case "openrouter": {
+      // Claude 5 models think adaptively, and thinking counts against
+      // max_tokens: a harder prompt with a small cap comes back as thinking
+      // only, with no text. Callers size max_tokens for the answer, so add
+      // room for thinking (only tokens actually generated are billed).
+      // Disabling thinking isn't an option: Opus 5.5 rejects it.
+      const budgeted = { ...params, max_tokens: params.max_tokens + THINKING_HEADROOM_TOKENS };
       const withSearch = options.webSearch
-        ? { ...params, tools: [...(params.tools ?? []), OPENROUTER_WEB_SEARCH_TOOL] }
-        : params;
+        ? { ...budgeted, tools: [...(budgeted.tools ?? []), OPENROUTER_WEB_SEARCH_TOOL] }
+        : budgeted;
       const message = await getOpenRouterClient().messages.create(withSearch, { signal });
       const cost = OpenRouterUsageCostSchema.safeParse(message.usage);
       return { message, costCents: cost.success ? cost.data.cost * 100 : 0 };

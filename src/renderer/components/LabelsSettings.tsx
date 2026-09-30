@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_LABELS,
@@ -14,6 +15,20 @@ import { LABEL_CHIP_CLASSES } from "./LabelChips";
 
 const inputClass =
   "px-2 py-1 text-sm border border-gray-300 dark:border-gray-500 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent";
+
+const DraftLabelResponseSchema = z.object({
+  success: z.boolean(),
+  data: z
+    .object({
+      name: z.string(),
+      description: z.string(),
+      routing: LabelRoutingSchema,
+      color: LabelColorSchema,
+      note: z.string(),
+    })
+    .optional(),
+  error: z.string().optional(),
+});
 
 /** Stable id for a new label: readable slug plus a short random suffix. */
 function newLabelId(name: string): string {
@@ -36,6 +51,50 @@ export function LabelsSettings({ config }: { config: Config }) {
   const [labels, setLabels] = useState<LabelDefinition[]>(() => config.labels ?? DEFAULT_LABELS);
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // AI drafting: the idea box, which label (or "new") is being drafted, and
+  // the model's note per label id, shown until the next edit.
+  const [idea, setIdea] = useState("");
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+
+  /** Ask the model for a Jev-ready definition; `target` is the label to rewrite. */
+  const draft = async (request: string, target?: LabelDefinition) => {
+    setDrafting(target?.id ?? "new");
+    setStatus(null);
+    try {
+      const response = DraftLabelResponseSchema.parse(
+        await window.api.analysis.draftLabel({
+          request,
+          current: target && {
+            name: target.name,
+            description: target.description,
+            routing: target.routing,
+          },
+          otherLabels: labels
+            .filter((l) => l.id !== target?.id && l.name.trim())
+            .map((l) => ({ name: l.name, description: l.description })),
+        }),
+      );
+      if (!response.success || !response.data) {
+        setStatus(response.error ?? "Could not draft the label.");
+        return;
+      }
+      const { note, ...fields } = response.data;
+      const id = target?.id ?? newLabelId(fields.name);
+      setLabels((ls) =>
+        target
+          ? ls.map((l) =>
+              l.id === id ? { ...l, name: fields.name, description: fields.description } : l,
+            )
+          : [...ls, { id, ...fields }],
+      );
+      setNotes((n) => ({ ...n, [id]: note }));
+      if (!target) setIdea("");
+      setStatus("Drafted. Review it, then save.");
+    } finally {
+      setDrafting(null);
+    }
+  };
 
   const update = (id: string, patch: Partial<LabelDefinition>) =>
     setLabels((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -107,6 +166,25 @@ export function LabelsSettings({ config }: { config: Config }) {
         </p>
       </div>
 
+      <div className="mb-4 p-3 rounded border border-purple-200 dark:border-purple-800/60 bg-purple-50/50 dark:bg-purple-900/10 space-y-2">
+        <textarea
+          aria-label="Describe a new label"
+          value={idea}
+          onChange={(e) => setIdea(e.target.value)}
+          placeholder="Describe a label in your own words, e.g. “anything from our investors or about the fundraise, keep it in Important”"
+          rows={2}
+          className={`w-full resize-none ${inputClass}`}
+        />
+        <button
+          type="button"
+          onClick={() => draft(idea)}
+          disabled={!idea.trim() || drafting !== null}
+          className="px-3 py-1.5 text-sm text-white bg-purple-600 dark:bg-purple-500 rounded hover:bg-purple-700 dark:hover:bg-purple-600 disabled:opacity-50"
+        >
+          {drafting === "new" ? "Drafting…" : "✦ Create label with AI"}
+        </button>
+      </div>
+
       <div className="space-y-3">
         {labels.map((label) => (
           <div
@@ -168,6 +246,25 @@ export function LabelsSettings({ config }: { config: Config }) {
               rows={2}
               className={`w-full resize-none ${inputClass}`}
             />
+            <div className="flex items-start gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  draft(
+                    "Rewrite this label so Jev applies it reliably. Keep its intent and name unless the name is unclear.",
+                    label,
+                  )
+                }
+                disabled={!label.description.trim() || drafting !== null}
+                title="Rewrite the description as concrete conditions Jev can check"
+                className="flex-shrink-0 text-xs text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 disabled:opacity-50"
+              >
+                {drafting === label.id ? "Rewriting…" : "✦ Rewrite for Jev"}
+              </button>
+              {notes[label.id] && (
+                <p className="text-xs text-gray-500 dark:text-gray-400">{notes[label.id]}</p>
+              )}
+            </div>
           </div>
         ))}
       </div>

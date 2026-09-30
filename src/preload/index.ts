@@ -39,6 +39,11 @@ const api = {
     setLabels: (emailId: string, labels: string[]): Promise<unknown> =>
       ipcRenderer.invoke("analysis:set-labels", { emailId, labels }),
     relabelInbox: (): Promise<unknown> => ipcRenderer.invoke("analysis:relabel-inbox"),
+    draftLabel: (request: {
+      request: string;
+      current?: { name: string; description: string; routing: string };
+      otherLabels: { name: string; description: string }[];
+    }): Promise<unknown> => ipcRenderer.invoke("analysis:draft-label", request),
     overridePriority: (
       emailId: string,
       newNeedsReply: boolean,

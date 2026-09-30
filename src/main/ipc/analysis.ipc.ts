@@ -11,10 +11,12 @@ import {
 } from "../db";
 import { prefetchService } from "../services/prefetch-service";
 import { getThreadSummaryLine } from "../services/thread-summarizer";
+import { draftLabel, type LabelDraft } from "../services/label-drafter";
 import { getConfig, getFeatureModelConfig, getTriageOptions } from "./settings.ipc";
 import {
   type Classification,
   type IpcResponse,
+  LabelDefinitionSchema,
   type DashboardEmail,
   type Email,
 } from "../../shared/types";
@@ -67,7 +69,35 @@ function getUserEmail(accountId?: string): string | undefined {
   return accounts.find((a) => a.isPrimary)?.email ?? accounts[0]?.email;
 }
 
+const DraftLabelRequestSchema = z.object({
+  request: z.string().trim().min(1),
+  current: LabelDefinitionSchema.pick({ name: true, description: true, routing: true }).optional(),
+  otherLabels: z.array(LabelDefinitionSchema.pick({ name: true, description: true })),
+});
+
 export function registerAnalysisIpc(): void {
+  // Turn a plain-language label idea into a Jev-ready label definition
+  ipcMain.handle(
+    "analysis:draft-label",
+    async (_, raw: unknown): Promise<IpcResponse<LabelDraft>> => {
+      const parsed = DraftLabelRequestSchema.safeParse(raw);
+      if (!parsed.success) return { success: false, error: "Describe the label first." };
+      try {
+        const draft = await draftLabel({
+          ...parsed.data,
+          userEmails: getAccounts().map((a) => a.email),
+        });
+        return { success: true, data: draft };
+      } catch (error) {
+        log.error({ err: error }, "[LabelDrafter] Failed to draft label");
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Failed to draft label",
+        };
+      }
+    },
+  );
+
   // One-line thread summary (cached until the thread's newest email changes)
   ipcMain.handle(
     "analysis:thread-summary",
