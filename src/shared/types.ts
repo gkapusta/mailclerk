@@ -27,6 +27,7 @@ export const EmailSchema = z.object({
   attachments: z.array(AttachmentMetaSchema).optional(),
   messageIdHeader: z.string().optional(), // RFC 5322 Message-ID header
   inReplyTo: z.string().optional(), // RFC 5322 In-Reply-To header
+  replyTo: z.string().optional(), // RFC 5322 Reply-To header: where replies go instead of From
 });
 
 export type Email = z.infer<typeof EmailSchema>;
@@ -637,6 +638,7 @@ export type DashboardEmail = {
   attachments?: AttachmentMeta[];
   messageId?: string; // RFC 5322 Message-ID header
   inReplyTo?: string; // RFC 5322 In-Reply-To header
+  replyTo?: string; // RFC 5322 Reply-To header
   analysis?: {
     needsReply: boolean;
     reason: string;

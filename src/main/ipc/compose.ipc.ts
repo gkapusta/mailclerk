@@ -31,6 +31,7 @@ import type {
   SendAsAlias,
 } from "../../shared/types";
 import { formatAddressesWithNames, extractThreadNames } from "../utils/address-formatting";
+import { computeReplyRecipients } from "../../shared/reply-recipients";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("compose-ipc");
@@ -78,20 +79,6 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * Parse a comma-separated address header into an array of bare email addresses.
- */
-function parseAddressList(header: string): string[] {
-  return header
-    .split(",")
-    .map((s) => s.trim())
-    .map((s) => {
-      const match = s.match(/<([^>]+)>/);
-      return match ? match[1] : s;
-    })
-    .filter(Boolean);
-}
-
-/**
  * Extract reply info from an email for composing a reply.
  * userEmail is the current account's email so we can exclude the user from recipients.
  * The email body is HTML, so we need to properly quote it.
@@ -103,28 +90,7 @@ function extractReplyInfo(
 ): ReplyInfo | null {
   if (!email) return null;
 
-  // Parse the From header to get email address
-  const fromMatch = email.from.match(/<([^>]+)>/) || [null, email.from];
-  const fromEmail = fromMatch[1] || email.from;
-
-  const toAddresses = parseAddressList(email.to);
-  const ccAddresses = email.cc ? parseAddressList(email.cc) : [];
-
-  // For reply-all: CC = everyone from To + CC, minus the sender (already in To) and ourselves
-  const cc: string[] = [];
-  if (mode === "reply-all") {
-    const exclude = new Set([fromEmail.toLowerCase()]);
-    if (userEmail) exclude.add(userEmail.toLowerCase());
-
-    const seen = new Set<string>();
-    for (const addr of [...toAddresses, ...ccAddresses]) {
-      const lower = addr.toLowerCase();
-      if (!exclude.has(lower) && !seen.has(lower)) {
-        seen.add(lower);
-        cc.push(addr);
-      }
-    }
-  }
+  const { to, cc } = computeReplyRecipients(email, mode, userEmail ? [userEmail] : []);
 
   // Build subject
   let subject = email.subject;
@@ -177,7 +143,7 @@ function extractReplyInfo(
   }
 
   return {
-    to: mode === "forward" ? [] : [fromEmail],
+    to,
     cc,
     subject,
     threadId: email.threadId,

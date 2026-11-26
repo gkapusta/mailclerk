@@ -540,6 +540,17 @@ const NUMBERED_MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 16,
+    name: "add_emails_reply_to",
+    up: (db) => {
+      // RFC 5322 Reply-To. Rows synced before this stay NULL and reply to From.
+      const columns = db.prepare("PRAGMA table_info(emails)").all() as Array<{ name: string }>;
+      // Fresh databases have no emails table yet (SCHEMA adds the column).
+      if (columns.length === 0 || columns.some((c) => c.name === "reply_to")) return;
+      db.exec("ALTER TABLE emails ADD COLUMN reply_to TEXT");
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

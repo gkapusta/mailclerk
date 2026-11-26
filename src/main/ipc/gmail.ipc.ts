@@ -4,6 +4,7 @@ import { saveEmail, getEmailIds, getInboxEmails, getEmail, saveAccount, getAccou
 import { getAiBackendStatus } from "../services/ai-backend-status";
 import { getConfig } from "./settings.ipc";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
+import { replyTargets } from "../../shared/reply-recipients";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("gmail-ipc");
@@ -234,8 +235,7 @@ export function registerGmailIpc(): void {
           return { success: false, error: "Email not found" };
         }
 
-        const fromMatch = email.from.match(/<([^>]+)>/);
-        const replyTo = fromMatch ? fromMatch[1] : email.from;
+        const replyTo = replyTargets(email).join(", ");
 
         // Format subject
         const subject = email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`;

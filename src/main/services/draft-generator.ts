@@ -12,6 +12,7 @@ import {
   type LlmProvider,
 } from "../../shared/types";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
+import { computeReplyRecipients } from "../../shared/reply-recipients";
 import { createLogger } from "./logger";
 
 const log = createLogger("draft-generator");
@@ -33,30 +34,6 @@ async function getEnrichmentBySenderLazy(
     _getEnrichmentBySender = mod.getEnrichmentBySender;
   }
   return _getEnrichmentBySender(...args);
-}
-
-/**
- * Extract reply-all CC recipients from an email's To/CC fields,
- * excluding the sender and the user's own email address.
- */
-function extractReplyAllCc(
-  email: { from: string; to: string; cc?: string },
-  userEmail: string,
-): string[] {
-  const parseAddresses = (field: string): string[] =>
-    (field.match(/[\w.+-]+@[\w.-]+\.\w+/g) || []).map((e) => e.toLowerCase());
-
-  const senderEmail = parseAddresses(email.from)[0];
-  const exclude = new Set([senderEmail, userEmail.toLowerCase()].filter(Boolean));
-
-  const seen = new Set<string>();
-  return [...parseAddresses(email.to), ...(email.cc ? parseAddresses(email.cc) : [])].filter(
-    (addr) => {
-      const dominated = exclude.has(addr) || seen.has(addr);
-      seen.add(addr);
-      return !dominated;
-    },
-  );
 }
 
 export class DraftGenerator {
@@ -89,9 +66,10 @@ export class DraftGenerator {
   ): Promise<GeneratedDraftResponse> {
     const cc: string[] = [];
 
-    // Default to reply-all: include all original To/CC recipients except sender and user
+    // Default to reply-all: include all original To/CC recipients except the
+    // reply target and the user
     if (options?.userEmail) {
-      cc.push(...extractReplyAllCc(email, options.userEmail));
+      cc.push(...computeReplyRecipients(email, "reply-all", [options.userEmail]).cc);
     }
     let calendaringContext = "";
     let calendaringResult;

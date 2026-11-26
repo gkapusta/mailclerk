@@ -275,8 +275,8 @@ export function saveEmail(email: Email, accountId: string = "default"): void {
   // Preserve rowid: REPLACE can bypass the FTS delete trigger and leave old
   // postings behind. UPSERT also lets unchanged text skip reindexing.
   const stmt = db.prepare(`
-    INSERT INTO emails (id, account_id, thread_id, subject, from_address, to_address, cc_address, bcc_address, body, body_text, snippet, date, fetched_at, label_ids, attachments, message_id, in_reply_to)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO emails (id, account_id, thread_id, subject, from_address, to_address, cc_address, bcc_address, body, body_text, snippet, date, fetched_at, label_ids, attachments, message_id, in_reply_to, reply_to)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       account_id = excluded.account_id, thread_id = excluded.thread_id,
       subject = excluded.subject, from_address = excluded.from_address,
@@ -284,7 +284,8 @@ export function saveEmail(email: Email, accountId: string = "default"): void {
       bcc_address = excluded.bcc_address, body = excluded.body, body_text = excluded.body_text,
       snippet = excluded.snippet, date = excluded.date, fetched_at = excluded.fetched_at,
       label_ids = excluded.label_ids, attachments = excluded.attachments,
-      message_id = excluded.message_id, in_reply_to = excluded.in_reply_to
+      message_id = excluded.message_id, in_reply_to = excluded.in_reply_to,
+      reply_to = excluded.reply_to
   `);
   stmt.run(
     email.id,
@@ -304,6 +305,7 @@ export function saveEmail(email: Email, accountId: string = "default"): void {
     email.attachments?.length ? JSON.stringify(email.attachments) : null,
     email.messageIdHeader || null,
     email.inReplyTo || null,
+    email.replyTo || null,
   );
 
   // New email may create new In-Reply-To links that change thread merge groups
@@ -329,7 +331,7 @@ export function getEmail(emailId: string): DashboardEmail | null {
     SELECT
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", e.body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
@@ -354,7 +356,7 @@ export function getAllEmails(accountId?: string): DashboardEmail[] {
     SELECT
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
@@ -399,7 +401,7 @@ export function getInboxEmails(accountId?: string): DashboardEmail[] {
   const selectCols = `
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode`;
   const fromJoins = `
@@ -486,7 +488,7 @@ export function getSentEmails(accountId: string): DashboardEmail[] {
     SELECT
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", '' as body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
@@ -518,7 +520,7 @@ export function getEmailsByThread(threadId: string, accountId?: string): Dashboa
     SELECT
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", e.body, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
@@ -554,7 +556,7 @@ export function getEmailsByIds(
     SELECT
       e.id, e.account_id as accountId, e.thread_id as threadId, e.subject, e.from_address as "from",
       e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc", ${includeBody ? "e.body" : "'' AS body"}, e.snippet, e.date, e.label_ids as labelIds, e.attachments as attachmentsJson,
-      e.message_id as messageId, e.in_reply_to as inReplyTo,
+      e.message_id as messageId, e.in_reply_to as inReplyTo, e.reply_to as replyTo,
       a.needs_reply as needsReply, a.reason, a.analyzed_at as analyzedAt, a.classification as classificationJson,
       d.draft_body as draftBody, d.gmail_draft_id as gmailDraftId, d.status as draftStatus, d.created_at as draftCreatedAt, d.agent_task_id as agentTaskId, d.to_recipients as draftTo, d.cc as draftCc, d.bcc as draftBcc, d.compose_mode as draftComposeMode
     FROM emails e
@@ -864,6 +866,7 @@ function rowToDashboardEmail(row: Record<string, unknown>): DashboardEmail {
     ...(attachments?.length ? { attachments } : {}),
     ...(row.messageId ? { messageId: row.messageId as string } : {}),
     ...(row.inReplyTo ? { inReplyTo: row.inReplyTo as string } : {}),
+    ...(row.replyTo ? { replyTo: row.replyTo as string } : {}),
   };
 
   if (row.analyzedAt != null) {

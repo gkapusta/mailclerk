@@ -13,6 +13,7 @@ import {
 } from "../db";
 import { getClient } from "../ipc/gmail.ipc";
 import { getConfig } from "../ipc/settings.ipc";
+import { replyTargets } from "../../shared/reply-recipients";
 import { createLogger } from "./logger";
 
 const log = createLogger("gmail-draft-sync");
@@ -76,8 +77,7 @@ async function syncDraftToGmail(
       const bare = email.subject.replace(/^(?:Re|Fwd|Fw):\s*/i, "");
       subject = `Fwd: ${bare}`;
     } else {
-      const fromMatch = email.from.match(/<([^>]+)>/);
-      to = fromMatch ? fromMatch[1] : email.from;
+      to = replyTargets(email).join(", ");
       subject = email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`;
     }
 

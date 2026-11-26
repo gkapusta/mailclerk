@@ -15,6 +15,7 @@ import { EmailAnalyzer } from "./email-analyzer";
 import { DraftGenerator } from "./draft-generator";
 import { getAccounts } from "../db";
 import { DEFAULT_STYLE_PROMPT } from "../../shared/types";
+import { replyTargets } from "../../shared/reply-recipients";
 import type {
   Email,
   AnalysisResult,
@@ -92,6 +93,7 @@ async function buildDraftPipeline(
     from: email.from,
     to: email.to,
     cc: email.cc,
+    replyTo: email.replyTo,
     date: email.date,
     body: email.body ?? "",
     snippet: email.snippet,
@@ -130,7 +132,7 @@ export async function generateDraftForEmail(
 
   const recipientEmail = (() => {
     const email = getEmail(emailId);
-    return email ? extractEmail(email.from) : "";
+    return email ? replyTargets(email)[0] : "";
   })();
 
   const pipeline = await buildDraftPipeline(emailId, accountId, recipientEmail);

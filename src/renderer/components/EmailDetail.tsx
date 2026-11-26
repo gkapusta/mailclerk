@@ -38,6 +38,7 @@ import { ComposeToolbar } from "./ComposeToolbar";
 import { FromSelector } from "./FromSelector";
 import { CrossAccountFromSelector } from "./CrossAccountFromSelector";
 import { draftBodyToHtml } from "../../shared/draft-utils";
+import { computeReplyRecipients } from "../../shared/reply-recipients";
 import { AnalysisPrioritySection } from "./AnalysisPrioritySection";
 import { detectUnsubscribeUrl, unsubscribeFromThread } from "../utils/unsubscribe";
 import { reminderKey, useReminders } from "../hooks/useReminders";
@@ -114,20 +115,6 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * Parse a comma-separated address header into an array of bare email addresses.
- */
-function parseAddressList(header: string): string[] {
-  return header
-    .split(",")
-    .map((s) => s.trim())
-    .map((s) => {
-      const match = s.match(/<([^>]+)>/);
-      return match ? match[1] : s;
-    })
-    .filter(Boolean);
-}
-
-/**
  * Compute ReplyInfo locally from a DashboardEmail without any IPC call.
  * This mirrors the logic from compose.ipc.ts extractReplyInfo but runs entirely
  * in the renderer process using data already in the store, so the reply pane
@@ -140,26 +127,7 @@ function computeLocalReplyInfo(
   mode: ComposeMode,
   userEmail?: string,
 ): ReplyInfo {
-  const fromMatch = email.from.match(/<([^>]+)>/) || [null, email.from];
-  const fromEmail = fromMatch[1] || email.from;
-
-  const toAddresses = parseAddressList(email.to);
-  const ccAddresses = email.cc ? parseAddressList(email.cc) : [];
-
-  const cc: string[] = [];
-  if (mode === "reply-all") {
-    const exclude = new Set([fromEmail.toLowerCase()]);
-    if (userEmail) exclude.add(userEmail.toLowerCase());
-
-    const seen = new Set<string>();
-    for (const addr of [...toAddresses, ...ccAddresses]) {
-      const lower = addr.toLowerCase();
-      if (!exclude.has(lower) && !seen.has(lower)) {
-        seen.add(lower);
-        cc.push(addr);
-      }
-    }
-  }
+  const { to, cc } = computeReplyRecipients(email, mode, userEmail ? [userEmail] : []);
 
   let subject = email.subject;
   if (mode === "forward") {
@@ -203,7 +171,7 @@ function computeLocalReplyInfo(
   }
 
   return {
-    to: mode === "forward" ? [] : [fromEmail],
+    to,
     cc,
     subject,
     threadId: email.threadId,

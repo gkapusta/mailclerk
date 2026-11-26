@@ -639,6 +639,7 @@ export class GmailClient {
     const bcc = getHeader("bcc");
     const messageIdHeader = getHeader("message-id");
     const inReplyToHeader = getHeader("in-reply-to");
+    const replyToHeader = getHeader("reply-to");
     return {
       id: message.id!,
       threadId: message.threadId!,
@@ -654,6 +655,7 @@ export class GmailClient {
       ...(attachments.length > 0 && { attachments }),
       ...(messageIdHeader && { messageIdHeader }),
       ...(inReplyToHeader && { inReplyTo: inReplyToHeader }),
+      ...(replyToHeader && { replyTo: replyToHeader }),
     };
   }
 
@@ -689,6 +691,7 @@ export class GmailClient {
       const bcc = getHeader("bcc");
       const messageIdHeader = getHeader("message-id");
       const inReplyToHeader = getHeader("in-reply-to");
+      const replyToHeader = getHeader("reply-to");
       emails.push({
         id: message.id!,
         threadId: message.threadId!,
@@ -704,6 +707,7 @@ export class GmailClient {
         ...(attachments.length > 0 && { attachments }),
         ...(messageIdHeader && { messageIdHeader }),
         ...(inReplyToHeader && { inReplyTo: inReplyToHeader }),
+        ...(replyToHeader && { replyTo: replyToHeader }),
       });
     }
 
