@@ -60,6 +60,7 @@ class EmailSyncService {
     updates: { emailId: string; labelIds: string[] }[],
   ) => void;
   private onAuthErrorCallback?: (accountId: string, email: string) => void;
+  private onSyncSucceededCallback?: (accountId: string) => void;
   private onDraftsRemoved?: (accountId: string, emailIds: string[]) => void;
   private onSyncProgress?: (
     accountId: string,
@@ -350,6 +351,14 @@ class EmailSyncService {
   }
 
   /**
+   * Set callback for a sync cycle that reached Gmail. Distinct from the "idle"
+   * status, which is also emitted when sync pauses for being offline.
+   */
+  onSyncSucceeded(callback: (accountId: string) => void): void {
+    this.onSyncSucceededCallback = callback;
+  }
+
+  /**
    * Set callback for when drafts are removed during sync (user replied elsewhere
    * or someone else replied, making old drafts stale).
    */
@@ -507,6 +516,7 @@ class EmailSyncService {
       account.status = "idle";
       account.lastError = undefined;
       this.onSyncStatusChange?.(accountId, "idle");
+      this.onSyncSucceededCallback?.(accountId);
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       log.error({ err: errMsg }, `[Sync] Error syncing ${account.email}`);
@@ -526,6 +536,7 @@ class EmailSyncService {
           await this.fullSync(accountId);
           account.status = "idle";
           this.onSyncStatusChange?.(accountId, "idle");
+          this.onSyncSucceededCallback?.(accountId);
         } catch (fullSyncError: unknown) {
           if (isAuthError(fullSyncError)) {
             log.error(`[Sync] Auth error during full sync for ${account.email}`);

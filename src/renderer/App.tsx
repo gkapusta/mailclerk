@@ -1238,6 +1238,10 @@ export default function App() {
       addExpiredAccount(data.accountId);
     });
 
+    window.api.auth.onTokenRestored((data: { accountId: string }) => {
+      removeExpiredAccount(data.accountId);
+    });
+
     window.api.auth.onExtensionAuthRequired(
       (data: { extensionId: string; displayName: string; message?: string }) => {
         console.log(`[Auth] Extension auth required: ${data.displayName}`);
@@ -1318,6 +1322,7 @@ export default function App() {
     setSyncProgress,
     setPrefetchProgress,
     addExpiredAccount,
+    removeExpiredAccount,
     addExtensionAuthRequired,
     addAgentAuthRequired,
     setOnline,

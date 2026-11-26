@@ -41,6 +41,10 @@ const activeClients: Map<string, GmailClient> = new Map();
 let pendingAddClient: GmailClient | null = null;
 let retryingConnections = false;
 
+// Accounts main has told the renderer are expired, so a later successful sync
+// can tell it to clear the banner.
+const expiredAccountIds = new Set<string>();
+
 // Email data saved before optimistic trash deletion, keyed by emailId.
 // Used to restore the email to DB if a queued trash action fails permanently.
 const trashedEmailData: Map<string, DashboardEmail> = new Map();
@@ -229,11 +233,22 @@ export function registerSyncIpc(): void {
 
   // Auth error callback — fires when sync detects an expired/revoked token
   emailSyncService.onAuthError((accountId, email) => {
+    expiredAccountIds.add(accountId);
     const window = getMainWindow();
     if (window) {
       log.info(`[Auth] Sending token-expired event for ${email}`);
       window.webContents.send("auth:token-expired", { accountId, email, source: "gmail" });
     }
+  });
+
+  // A sync that reached Gmail proves the account is authenticated, so retire the
+  // expired banner. Otherwise only a successful auth:reauth clears it, and an
+  // account that recovers any other way (manual refresh after a transient auth
+  // failure, reauth whose follow-up bookkeeping failed) stays flagged until restart.
+  emailSyncService.onSyncSucceeded((accountId) => {
+    if (!expiredAccountIds.delete(accountId)) return;
+    log.info(`[Auth] Account ${accountId} synced again, clearing expired state`);
+    getMainWindow()?.webContents.send("auth:token-restored", { accountId });
   });
 
   // Extension auth required callback
@@ -275,10 +290,12 @@ export function registerSyncIpc(): void {
         await emailSyncService.registerAccount(client);
         emailSyncService.startSync(accountId);
 
+        expiredAccountIds.delete(accountId);
         log.info(`[Auth] Re-authenticated account ${accountId}, sync restarted`);
         return { success: true, data: undefined };
       } catch (error) {
         pendingReauthClient = null;
+        log.error({ err: error, accountId }, "[Auth] Re-authentication failed");
         return {
           success: false,
           error: error instanceof Error ? error.message : "Unknown error",
@@ -688,6 +705,7 @@ export function registerSyncIpc(): void {
 
           // If this is an auth error, notify the renderer after init completes
           if (isAuthError(err)) {
+            expiredAccountIds.add(account.id);
             // Defer to after the response is sent so the renderer has set up listeners
             setTimeout(() => {
               const win = getMainWindow();

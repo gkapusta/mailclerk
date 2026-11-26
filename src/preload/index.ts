@@ -571,11 +571,18 @@ const api = {
         ) => callback(data),
       );
     },
+    onTokenRestored: (callback: (data: { accountId: string }) => void): void => {
+      ipcRenderer.on(
+        "auth:token-restored",
+        (_: Electron.IpcRendererEvent, data: { accountId: string }) => callback(data),
+      );
+    },
     reauth: (accountId: string): Promise<unknown> =>
       ipcRenderer.invoke("auth:reauth", { accountId }),
     cancelReauth: (): Promise<void> => ipcRenderer.invoke("gmail:cancel-reauth"),
     removeAllListeners: (): void => {
       ipcRenderer.removeAllListeners("auth:token-expired");
+      ipcRenderer.removeAllListeners("auth:token-restored");
       ipcRenderer.removeAllListeners("auth:extension-auth-required");
     },
   },
