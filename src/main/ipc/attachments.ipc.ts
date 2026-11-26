@@ -1,9 +1,43 @@
 import { ipcMain, app, dialog, shell } from "electron";
-import { basename, join, extname } from "path";
+import { basename, join, extname, isAbsolute } from "path";
 import { writeFile, mkdir, access } from "fs/promises";
 import { getEmailSyncService } from "./sync.ipc";
 import { getEmail } from "../db";
+import { z } from "zod";
 import type { IpcResponse, AttachmentMeta } from "../../shared/types";
+
+interface LocalFileAttachment {
+  filename: string;
+  path: string;
+  mimeType: string;
+  size: number;
+}
+
+const DroppedPathsSchema = z.array(z.string().refine(isAbsolute, "expected an absolute path"));
+
+/**
+ * Picked and dropped files become the same attachment, read from disk by path
+ * at send time. A dropped folder is skipped rather than failing the drop.
+ */
+async function describeLocalFiles(paths: string[]): Promise<LocalFileAttachment[]> {
+  const { stat } = await import("fs/promises");
+  const { lookup } = await import("mime-types");
+
+  const files = await Promise.all(
+    paths.map(async (filePath) => {
+      const stats = await stat(filePath);
+      if (!stats.isFile()) return null;
+      const filename = basename(filePath) || "file";
+      return {
+        filename,
+        path: filePath,
+        mimeType: lookup(filename) || "application/octet-stream",
+        size: stats.size,
+      };
+    }),
+  );
+  return files.filter((f): f is LocalFileAttachment => f !== null);
+}
 
 /**
  * Convert Gmail's base64url data to a standard base64 string
@@ -125,9 +159,7 @@ export function registerAttachmentsIpc(): void {
   // Open file picker dialog for attaching files
   ipcMain.handle(
     "attachments:pick-files",
-    async (): Promise<
-      IpcResponse<Array<{ filename: string; path: string; mimeType: string; size: number }>>
-    > => {
+    async (): Promise<IpcResponse<LocalFileAttachment[]>> => {
       try {
         const result = await dialog.showOpenDialog({
           properties: ["openFile", "multiSelections"],
@@ -138,28 +170,28 @@ export function registerAttachmentsIpc(): void {
           return { success: true, data: [] };
         }
 
-        const { stat } = await import("fs/promises");
-        const { lookup } = await import("mime-types");
-
-        const files = await Promise.all(
-          result.filePaths.map(async (filePath) => {
-            const stats = await stat(filePath);
-            const filename = basename(filePath) || "file";
-            const mimeType = lookup(filename) || "application/octet-stream";
-            return {
-              filename,
-              path: filePath,
-              mimeType,
-              size: stats.size,
-            };
-          }),
-        );
-
-        return { success: true, data: files };
+        return { success: true, data: await describeLocalFiles(result.filePaths) };
       } catch (error) {
         return {
           success: false,
           error: error instanceof Error ? error.message : "Failed to pick files",
+        };
+      }
+    },
+  );
+
+  // Files dropped on a compose form, as paths the preload resolved
+  ipcMain.handle(
+    "attachments:describe-files",
+    async (_, paths: unknown): Promise<IpcResponse<LocalFileAttachment[]>> => {
+      const parsed = DroppedPathsSchema.safeParse(paths);
+      if (!parsed.success) return { success: false, error: "Invalid file paths" };
+      try {
+        return { success: true, data: await describeLocalFiles(parsed.data) };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Failed to read dropped files",
         };
       }
     },

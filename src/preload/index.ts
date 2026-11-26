@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // Expose a limited API to the renderer
 const api = {
@@ -815,6 +815,13 @@ const api = {
     preview: (emailId: string, attachmentId: string, accountId: string): Promise<unknown> =>
       ipcRenderer.invoke("attachments:preview", { emailId, attachmentId, accountId }),
     pickFiles: (): Promise<unknown> => ipcRenderer.invoke("attachments:pick-files"),
+    // Only the preload can map a dropped File to its path: Electron removed
+    // File.path, and the renderer can't call webUtils under context isolation.
+    describeDroppedFiles: (files: File[]): Promise<unknown> =>
+      ipcRenderer.invoke(
+        "attachments:describe-files",
+        files.map((file) => webUtils.getPathForFile(file)).filter((path) => path !== ""),
+      ),
     getForForward: (emailId: string, accountId: string): Promise<unknown> =>
       ipcRenderer.invoke("attachments:get-for-forward", { emailId, accountId }),
   },
