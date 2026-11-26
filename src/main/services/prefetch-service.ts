@@ -40,6 +40,13 @@ type PrefetchStatus = "idle" | "running" | "error";
 
 const SUMMARY_WARM_LIMIT = 50;
 
+// The background drafter may research an email and decide no reply is worth
+// writing (the EA suffix even tells it to). That is wrong when the user asked
+// for the draft, so the explicit path appends this.
+const REQUIRED_DRAFT_DIRECTIVE = `
+
+The user has explicitly asked for a reply draft to this email, so writing one is not optional: always finish by calling generate_draft. If your research raises concerns (a weak fit, a pitch they have declined before, a doubtful sender, scheduling the executive assistant is handling), do not skip the draft. Write the reply the user would plausibly send (a polite decline is a valid reply) and pass your concerns to generate_draft in its instructions so the draft reflects them.`;
+
 interface PrefetchTask {
   emailId: string;
   type: "analysis" | "classify" | "summary" | "sender-profile" | "agent-draft";
@@ -1271,7 +1278,8 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
 
   /**
    * Build the agent context for drafting a reply to a specific email.
-   * Extracted from processAgentDraft so it can be reused by the rerun IPC handler.
+   * Used by the rerun IPC handler (Regenerate), where the user asked for the
+   * draft, so the prompt requires one.
    */
   buildAgentDraftContext(
     emailId: string,
@@ -1284,6 +1292,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     if (config.ea) {
       prompt += this.buildEAPromptSuffix(config.ea);
     }
+    prompt += REQUIRED_DRAFT_DIRECTIVE;
 
     const accounts = getAccounts();
     if (accounts.length === 0) return null;
