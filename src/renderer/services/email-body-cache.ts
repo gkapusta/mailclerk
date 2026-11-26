@@ -138,7 +138,6 @@ const SANITIZE_CONFIG = {
     "style",
     "class",
     "id",
-    "target",
     "width",
     "height",
     "border",
@@ -153,7 +152,10 @@ const SANITIZE_CONFIG = {
     "type",
   ],
   ALLOW_DATA_ATTR: false,
-  ADD_ATTR: ["target"],
+  // `target` is deliberately not allowed: every link inherits the iframe's
+  // <base target="_blank"> so it reaches main's window-open handler, which
+  // opens it in the system browser. A sender's target="_top" would otherwise
+  // navigate the app window to their site.
   ALLOWED_URI_REGEXP: /^(?:(?:https?|data|cid):)/i,
 };
 

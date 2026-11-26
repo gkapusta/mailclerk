@@ -3,6 +3,9 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { is } from "@electron-toolkit/utils";
 import { getConfig } from "./ipc/settings.ipc";
+import { createLogger } from "./services/logger";
+
+const log = createLogger("window");
 
 // __dirname is undefined in ESM. After the @anthropic-ai/claude-agent-sdk
 // 0.3.x upgrade, electron-vite emits the main bundle as ESM, so we resolve
@@ -17,6 +20,40 @@ export function getIconPath(): string {
 }
 
 let mainWindow: BrowserWindow | null = null;
+
+function parseUrl(url: string): URL | null {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+}
+
+// Email bodies are untrusted HTML. shell.openExternal launches whatever app
+// handles the scheme, so only web and mail links are handed to the OS.
+const OPENABLE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+// The URL itself is never logged: an email link can carry a tracking id.
+function openExternally(url: string): void {
+  const protocol = parseUrl(url)?.protocol;
+  if (!protocol || !OPENABLE_PROTOCOLS.has(protocol)) {
+    log.warn({ protocol: protocol ?? "unparseable" }, "[Window] Refused to open a non-web link");
+    return;
+  }
+  shell.openExternal(url);
+}
+
+// Navigations the app performs on itself: the packaged renderer (file://), the
+// Vite dev server, and the blank/srcdoc documents its iframes load. Anything
+// else is content trying to leave the app.
+function isAppNavigation(url: string): boolean {
+  if (url === "about:blank" || url.startsWith("about:srcdoc")) return true;
+  const parsed = parseUrl(url);
+  if (!parsed) return false;
+  const devServerUrl = process.env["ELECTRON_RENDERER_URL"];
+  if (is.dev && devServerUrl) return parsed.origin === new URL(devServerUrl).origin;
+  return parsed.protocol === "file:";
+}
 
 // Resolve initial background color from persisted theme to prevent white flash
 function getInitialBackgroundColor(): string {
@@ -74,9 +111,19 @@ export function createWindow(): BrowserWindow {
     // input methods (e.g. CDP key injection).
   });
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url);
+  // Every link in an email opens outside the app. Plain links reach the
+  // window-open handler via the body iframe's <base target="_blank">. Anything
+  // that navigates the window or a frame instead (a redirect, a stray target)
+  // lands in will-frame-navigate and is opened externally as well.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternally(url);
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("will-frame-navigate", (details) => {
+    if (isAppNavigation(details.url)) return;
+    details.preventDefault();
+    openExternally(details.url);
   });
 
   // HMR for renderer base on electron-vite cli
