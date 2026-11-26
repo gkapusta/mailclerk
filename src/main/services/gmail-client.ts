@@ -43,7 +43,7 @@ export async function migrateOldConfigIfNeeded(): Promise<void> {
   // An explicitly redirected data dir (packaged smoke tests, scratch runs)
   // must never be seeded from the legacy location — that would copy real
   // OAuth tokens/credentials out of production into a disposable dir.
-  if (process.env.EXO_USER_DATA_DIR) return;
+  if (process.env.MAILCLERK_USER_DATA_DIR) return;
 
   const newDir = getConfigDir();
   if (OLD_CONFIG_DIR === newDir) return; // Linux: paths are the same, nothing to do
@@ -350,7 +350,7 @@ export class GmailClient {
             <html>
               <body style="font-family: system-ui; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0;">
                 <div style="text-align: center;">
-                  <h1>✓ Exo Connected</h1>
+                  <h1>✓ MailClerk Connected</h1>
                   <p>You can close this tab and return to the application.</p>
                 </div>
               </body>
@@ -1034,7 +1034,7 @@ export class GmailClient {
         const base64Data = rawBase64.replace(/\s+/g, "");
         if (!base64Data) return _match;
         imageIndex++;
-        const cid = `inline-image-${imageIndex}@exo`;
+        const cid = `inline-image-${imageIndex}@mailclerk`;
         const ext = mimeType.split("/")[1] || "png";
 
         attachments.push({

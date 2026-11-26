@@ -1,5 +1,5 @@
 /**
- * Structured logging service for Exo.
+ * Structured logging service for MailClerk.
  *
  * Uses pino (Layer 1, battle-tested) with:
  * - JSON lines to file in all modes (daily rotation, 7-day retention)
@@ -76,7 +76,7 @@ function getLogDir(): string {
     // Resolve the data directory inline to avoid a circular dependency
     // with data-dir.ts (which imports createLogger at module scope).
     // NOTE: Keep this path logic in sync with getDataDir() in data-dir.ts.
-    // EXO_USER_DATA_DIR must be honored here too: loggers created at module
+    // MAILCLERK_USER_DATA_DIR must be honored here too: loggers created at module
     // import time run before index.ts re-anchors userData via app.setPath,
     // so without this a packaged smoke run would write its first log lines
     // into the real install's data dir. Shared with getDataDir() via the
@@ -93,7 +93,7 @@ function getLogDir(): string {
     return join(baseDir, "logs");
   } catch {
     // Fallback for tests or non-Electron environments.
-    return join(tmpdir(), "exo-logs");
+    return join(tmpdir(), "mailclerk-logs");
   }
 }
 
@@ -150,7 +150,7 @@ function resolveWritableLogDir(): string {
     // (e.g. EPERM) does not trigger a false-positive fallback.
     writeFileSync(probe, "");
   } catch (primaryErr) {
-    const fallback = join(tmpdir(), "exo-logs");
+    const fallback = join(tmpdir(), "mailclerk-logs");
     // eslint-disable-next-line no-console
     console.error(
       `[logger] Primary log dir is not writable (${primary}): ${

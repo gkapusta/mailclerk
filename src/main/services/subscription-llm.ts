@@ -127,7 +127,7 @@ async function withCliSlot<T>(fn: () => Promise<T>): Promise<T> {
 // from wherever the app was launched.
 let _scratchDir: string | null = null;
 function scratchDir(): string {
-  if (!_scratchDir) _scratchDir = mkdtempSync(path.join(tmpdir(), "exo-llm-"));
+  if (!_scratchDir) _scratchDir = mkdtempSync(path.join(tmpdir(), "mailclerk-llm-"));
   return _scratchDir;
 }
 

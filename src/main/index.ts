@@ -55,19 +55,21 @@ import * as calendarExtension from "../extensions/mail-ext-calendar/src/index";
 
 // Anchor Electron's framework userData (SingletonLock, sessions, cache, IDB,
 // LocalStorage, ServiceWorkers, GPUCache) to the per-worktree `.dev-data/` in
-// dev, or to EXO_USER_DATA_DIR when set (packaged smoke tests). Without this,
+// dev, or to MAILCLERK_USER_DATA_DIR when set (packaged smoke tests). Without this,
 // Electron defaults to the packaged app's real user-data dir, so dev runs both
 // pollute real user data and collide on the singleton lock across parallel
 // worktrees. Must run before any `app.getPath("userData")` call below.
-if (is.dev || process.env.EXO_USER_DATA_DIR) {
+if (is.dev || process.env.MAILCLERK_USER_DATA_DIR) {
   app.setPath("userData", getDataDir());
 }
-// Surface an active override loudly: a leftover `export EXO_USER_DATA_DIR`
+// Surface an active override loudly: a leftover `export MAILCLERK_USER_DATA_DIR`
 // silently redirects a production launch to a scratch dir — the user sees an
 // "empty" app and the logs land in the override dir, so without this line
 // nothing anywhere records why.
-if (process.env.EXO_USER_DATA_DIR) {
-  log.warn(`[Config] Data dir overridden by EXO_USER_DATA_DIR: ${process.env.EXO_USER_DATA_DIR}`);
+if (process.env.MAILCLERK_USER_DATA_DIR) {
+  log.warn(
+    `[Config] Data dir overridden by MAILCLERK_USER_DATA_DIR: ${process.env.MAILCLERK_USER_DATA_DIR}`,
+  );
 }
 
 // Skip Keychain for Chromium's internal cookie/localStorage encryption.
@@ -79,7 +81,7 @@ if (process.platform === "darwin") {
 }
 
 // Disable Chromium's media session / Now Playing integration.
-// Without this, macOS prompts "Exo.app would like to access Apple Music" on first launch
+// Without this, macOS prompts "MailClerk.app would like to access Apple Music" on first launch
 // because Chromium registers with the MediaPlayer framework for hardware media key handling.
 // An email client has no need for media key interception or Now Playing integration.
 if (process.platform === "darwin") {
@@ -176,6 +178,7 @@ if (app.isPackaged && process.platform === "darwin") {
   // as the settings module (which hasn't been imported yet at this point in startup).
   try {
     const earlyStore = new Store<{ config: { extraPathDirs?: string[] } }>({
+      // Pre-rename Exo names kept: changing them would orphan the existing config file and break its decryption.
       name: "exo-config",
       encryptionKey: "exo-encryption-key",
       cwd: getDataDir(),

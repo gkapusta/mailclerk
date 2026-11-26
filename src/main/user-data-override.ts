@@ -1,7 +1,7 @@
 import { isAbsolute } from "path";
 
 /**
- * EXO_USER_DATA_DIR: explicit absolute-path override for the app data dir,
+ * MAILCLERK_USER_DATA_DIR: explicit absolute-path override for the app data dir,
  * honored in ALL modes including packaged builds. Exists so packaged smoke
  * runs never share the real install's data dir — a
  * locally-built .app has the same productName as the real install, so
@@ -12,10 +12,10 @@ import { isAbsolute } from "path";
  * cycle (logger is imported at module scope elsewhere in main).
  */
 export function getUserDataOverride(): string | null {
-  const override = process.env.EXO_USER_DATA_DIR;
+  const override = process.env.MAILCLERK_USER_DATA_DIR;
   if (!override) return null;
   if (!isAbsolute(override)) {
-    throw new Error(`EXO_USER_DATA_DIR must be an absolute path, got: ${override}`);
+    throw new Error(`MAILCLERK_USER_DATA_DIR must be an absolute path, got: ${override}`);
   }
   return override;
 }

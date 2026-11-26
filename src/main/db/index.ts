@@ -36,6 +36,7 @@ let db: DatabaseInstance | null = null;
 export function initDatabase(): DatabaseInstance {
   if (db) return db;
 
+  // Pre-rename Exo name kept: changing it would orphan the existing database.
   const dbFilename = "exo.db";
 
   const userDataPath = getDataDir();

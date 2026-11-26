@@ -164,7 +164,7 @@ function inheritedEnv(): Record<string, string> {
 export function buildEnvWithoutLlmRouting(): Record<string, string> {
   const env = inheritedEnv();
   for (const k of LLM_ROUTING_ENV_VARS) delete env[k];
-  // Prevent the CLI from detecting a "nested session" when Exo is launched
+  // Prevent the CLI from detecting a "nested session" when MailClerk is launched
   // from a Claude Code terminal.
   delete env.CLAUDECODE;
   return env;

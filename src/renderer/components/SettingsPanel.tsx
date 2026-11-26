@@ -767,7 +767,7 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                 General Settings
               </h2>
               <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Configure how Exo generates draft replies.
+                Configure how MailClerk generates draft replies.
               </p>
 
               {/* Appearance / Theme Toggle */}
@@ -957,8 +957,8 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                       Default Mail App
                     </h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      Register Exo as the default handler for mailto: links. Clicking email links in
-                      other apps will open a compose window here.
+                      Register MailClerk as the default handler for mailto: links. Clicking email
+                      links in other apps will open a compose window here.
                     </p>
                   </div>
                   <button
@@ -1226,8 +1226,8 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
               </button>
 
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                Adding an account will open a Google sign-in window. You'll need to authorize Exo to
-                access your emails.
+                Adding an account will open a Google sign-in window. You'll need to authorize
+                MailClerk to access your emails.
               </p>
             </div>
           </div>
@@ -1775,7 +1775,7 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                   How it works:
                 </h3>
                 <ol className="text-sm text-blue-800 dark:text-blue-300 space-y-1 list-decimal list-inside">
-                  <li>When you generate a draft, Exo detects scheduling language</li>
+                  <li>When you generate a draft, MailClerk detects scheduling language</li>
                   <li>If scheduling is detected, your EA is automatically added to the CC</li>
                   <li>The draft includes a note deferring scheduling to your EA</li>
                   <li>Your EA can then coordinate directly with the sender</li>

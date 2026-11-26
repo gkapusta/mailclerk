@@ -73,7 +73,7 @@ async function uniquePath(filePath: string): Promise<string> {
 
 export function registerAttachmentsIpc(): void {
   // Download an attachment to the app's data directory and reveal in Finder.
-  // Saves under ~/Library/Application Support/exo/downloads/ (macOS)
+  // Saves under ~/Library/Application Support/MailClerk/downloads/ (macOS)
   // to avoid TCC prompts for ~/Downloads, iCloud, or network volumes.
   ipcMain.handle(
     "attachments:download",

@@ -8,7 +8,7 @@ For complex work (migrations, multi-file refactors, architectural changes), you 
 ## Parallel development
 - In general, I may have between 2 and 10 parallel sessions running at any given time, so you should assume that there are other agents that may be editing the codebase. You can assume that I have already created isolation using git worktrees, so you are free to edit any file you want but you have to assume that either you or other agents might run into merge conflicts when merging later.
 - You should make a best effort, however, to keep this parallelism in mind when doing development. For example, if you're developing an app, you should make the .app assets have some sort of suffix (if possible) to be able to distinguish the build coming from this agent run vs the others. this is likely something from the branch name or something to that effect.
-- **Branch name in app title**: When launching the app for dev (`npm run dev`), append the current git branch name to the app title so it's easy to tell which worktree build is running. The title is in `src/renderer/App.tsx` — find the `<h1>` containing "Exo" (in the titlebar div) and append a `<span>` with the branch name, e.g. `<span className="text-xs font-normal text-gray-400">[claude/my-feature]</span>`. **Remove this change before committing** — it's only for local dev visibility, not for the codebase. Note: the HTML `<title>` in `index.html` is NOT visible because the Electron window uses `titleBarStyle: "hiddenInset"`.
+- **Branch name in app title**: When launching the app for dev (`npm run dev`), append the current git branch name to the app title so it's easy to tell which worktree build is running. The title is in `src/renderer/App.tsx` — find the `<h1>` containing "MailClerk" (in the titlebar div) and append a `<span>` with the branch name, e.g. `<span className="text-xs font-normal text-gray-400">[claude/my-feature]</span>`. **Remove this change before committing** — it's only for local dev visibility, not for the codebase. Note: the HTML `<title>` in `index.html` is NOT visible because the Electron window uses `titleBarStyle: "hiddenInset"`.
 
 ## Coding Standards
 
@@ -255,19 +255,19 @@ Packaged macOS apps launched from Finder/Dock get a minimal PATH (`/usr/bin:/bin
 
 ## Configuration Paths
 
-All config lives under `app.getPath("userData")` — `~/Library/Application Support/exo/` on macOS.
+All config lives under `app.getPath("userData")` — `~/Library/Application Support/MailClerk/` on macOS.
 
 - **OAuth credentials**: `credentials.json`
 - **Tokens**: `tokens.json` (default), `tokens-{accountId}.json` (others)
 - **Database**: `data/exo.db`
 - **App config**: `config.json` (electron-store)
 
-**IMPORTANT:** Reading from `~/Library/Application Support/exo/` is always fine, but **never write to, modify, or delete files in that production directory without explicitly asking first**. This is real user data shared across packaged app installs. Dev runs use `.dev-data/` instead.
+**IMPORTANT:** Reading from `~/Library/Application Support/MailClerk/` is always fine, but **never write to, modify, or delete files in that production directory without explicitly asking first**. This is real user data shared across packaged app installs. Dev runs use `.dev-data/` instead.
 
 Hard rules learned from a real incident (July 2026 — a cleanup script deleted the production `exo-config.json`, wiping the user's API keys and settings):
 
 - **Cleanup code in scripts must only ever target project-local paths** (`.dev-data/`, tmp dirs). Never construct a cleanup path from `$HOME` or `homedir()`.
-- **Never launch a locally-built packaged binary without `EXO_USER_DATA_DIR`** — it shares the real install's data dir (same productName).
+- **Never launch a locally-built packaged binary without `MAILCLERK_USER_DATA_DIR`** — it shares the real install's data dir (same productName).
 - If a task seems to require touching the production directory, stop and ask — describe exactly what would be written or deleted.
 
 ## Recent Bug Fixes (Jan 2025)
@@ -303,4 +303,4 @@ Add new migrations to `NUMBERED_MIGRATIONS` in `src/main/db/index.ts`. Each migr
 
 ## Environment Variables
 
-- `EXO_USER_DATA_DIR` - Absolute-path override for the app data dir, honored even when packaged (for isolating local packaged runs; never `export` it persistently)
+- `MAILCLERK_USER_DATA_DIR` - Absolute-path override for the app data dir, honored even when packaged (for isolating local packaged runs; never `export` it persistently)

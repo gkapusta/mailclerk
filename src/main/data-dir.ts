@@ -2,26 +2,26 @@
  * Centralized data directory resolution.
  *
  * Resolution order:
- * 1. `EXO_USER_DATA_DIR` (absolute path) — explicit override, honored in ALL
+ * 1. `MAILCLERK_USER_DATA_DIR` (absolute path) — explicit override, honored in ALL
  *    modes including packaged builds. Used by the packaged smoke tests so a
  *    locally-built .app (same productName as the real install) never shares
  *    the production data dir. See user-data-override.ts.
  * 2. Non-packaged runs (`!app.isPackaged`) use a project-local `.dev-data/`
  *    directory so development never touches production data in
- *    `~/Library/Application Support/exo/`.
+ *    `~/Library/Application Support/MailClerk/`.
  * 3. Only packaged (released) builds use `app.getPath("userData")`.
  *
  * As of 2026-05-20, dev runs start with an empty `.dev-data/` and
  * authenticate fresh against the dedicated test Gmail account (set via
- * `EXOEMAILTEST_EMAIL` in `.env.local`).
+ * `MAILCLERK_TEST_EMAIL` in `.env.local`).
  * Real-account state is never copied into dev — the prior bootstrap that
  * pulled tokens/db from the production directory has been removed.
  *
  * Electron is **lazy-required** so this module can be imported in
  * non-Electron contexts (e.g. eval runners under tsx) without crashing.
  * When Electron isn't available, getDataDir() returns a tmpdir-based
- * path scoped by EXO_NON_ELECTRON_DATA_DIR if set, or a default scratch
- * directory. Tests / eval runners SHOULD set EXO_NON_ELECTRON_DATA_DIR
+ * path scoped by MAILCLERK_NON_ELECTRON_DATA_DIR if set, or a default scratch
+ * directory. Tests / eval runners SHOULD set MAILCLERK_NON_ELECTRON_DATA_DIR
  * if they want isolation, but the default path is safe (separate from
  * .dev-data/, so production-mode dev runs aren't affected).
  */
@@ -91,7 +91,9 @@ export function getDataDir(): string {
   const electron = tryLoadElectron();
   if (!electron) {
     // Non-Electron caller (eval runner, unit test under tsx, etc.).
-    return process.env.EXO_NON_ELECTRON_DATA_DIR ?? join(tmpdir(), "exo-non-electron-data");
+    return (
+      process.env.MAILCLERK_NON_ELECTRON_DATA_DIR ?? join(tmpdir(), "mailclerk-non-electron-data")
+    );
   }
 
   const toolkit = tryLoadElectronToolkit();

@@ -292,7 +292,7 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
       {/* Titlebar */}
       <div className="titlebar-drag h-12 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex items-center px-4">
         <div className="w-20" /> {/* Space for traffic lights */}
-        <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-200">Exo Setup</h1>
+        <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-200">MailClerk Setup</h1>
       </div>
 
       {/* Content */}
@@ -310,8 +310,8 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
                 Google Cloud Credentials
               </h2>
               <p className="text-gray-600 dark:text-gray-400 mb-6">
-                Exo needs Google OAuth credentials to access your Gmail account. You'll need to
-                create a Google Cloud project with the Gmail API enabled.
+                MailClerk needs Google OAuth credentials to access your Gmail account. You'll need
+                to create a Google Cloud project with the Gmail API enabled.
               </p>
 
               <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-6">
@@ -392,7 +392,7 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
                 AI Backends
               </h2>
               <p className="text-gray-600 dark:text-gray-400 mb-6">
-                Exo runs AI on your Claude or Codex subscription (the logins of the{" "}
+                MailClerk runs AI on your Claude or Codex subscription (the logins of the{" "}
                 <code>claude</code> and <code>codex</code> CLIs on this Mac) and/or on OpenRouter.
                 OpenRouter also powers Jev, the fast triage classifier. Everything here can be
                 changed later in Settings.
@@ -466,8 +466,8 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
                 Authorize Gmail Access
               </h2>
               <p className="text-gray-600 dark:text-gray-400 mb-6">
-                Click the button below to authorize Exo to read your emails and create drafts. A
-                browser window will open for you to sign in with Google.
+                Click the button below to authorize MailClerk to read your emails and create drafts.
+                A browser window will open for you to sign in with Google.
               </p>
 
               <div className="bg-yellow-50 dark:bg-yellow-900/30 p-4 rounded-lg mb-6">

@@ -12,6 +12,7 @@ let _store: Store<SplitsStore> | null = null;
 function getStore(): Store<SplitsStore> {
   if (!_store) {
     _store = new Store<SplitsStore>({
+      // Pre-rename Exo name kept: changing it would orphan the existing store file.
       name: "exo-splits",
       cwd: getDataDir(),
       defaults: {

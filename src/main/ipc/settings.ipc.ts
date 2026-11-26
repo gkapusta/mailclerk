@@ -55,6 +55,7 @@ let _store: Store<{ config: Config }> | null = null;
 function getStore(): Store<{ config: Config }> {
   if (!_store) {
     _store = new Store<{ config: Config }>({
+      // Pre-rename Exo names kept: changing them would orphan the existing config file and break its decryption.
       name: "exo-config",
       encryptionKey: "exo-encryption-key",
       cwd: getDataDir(),

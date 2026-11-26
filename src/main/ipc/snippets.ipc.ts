@@ -12,6 +12,7 @@ let _store: Store<SnippetsStore> | null = null;
 function getStore(): Store<SnippetsStore> {
   if (!_store) {
     _store = new Store<SnippetsStore>({
+      // Pre-rename Exo name kept: changing it would orphan the existing store file.
       name: "exo-snippets",
       cwd: getDataDir(),
       defaults: {

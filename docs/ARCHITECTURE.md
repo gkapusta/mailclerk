@@ -1,6 +1,6 @@
 # Architecture
 
-Exo is a desktop Gmail client built with Electron, React, TypeScript, and Tailwind CSS. AI features run on OpenRouter (Anthropic-compatible API), the local Claude Code login (Claude Agent SDK), or the local Codex login (Codex SDK); triage asks Jev (TypeSafe, via OpenRouter) first.
+MailClerk is a desktop Gmail client built with Electron, React, TypeScript, and Tailwind CSS. AI features run on OpenRouter (Anthropic-compatible API), the local Claude Code login (Claude Agent SDK), or the local Codex login (Codex SDK); triage asks Jev (TypeSafe, via OpenRouter) first.
 
 ## System Diagram
 

@@ -207,7 +207,7 @@ export class CodexAgentProvider implements AgentProvider {
   }
 
   private getScratchDir(): string {
-    if (!this.scratchDir) this.scratchDir = mkdtempSync(path.join(tmpdir(), "exo-codex-"));
+    if (!this.scratchDir) this.scratchDir = mkdtempSync(path.join(tmpdir(), "mailclerk-codex-"));
     return this.scratchDir;
   }
 }
