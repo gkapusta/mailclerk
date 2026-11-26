@@ -159,6 +159,32 @@ const SANITIZE_CONFIG = {
   ALLOWED_URI_REGEXP: /^(?:(?:https?|data|cid):)/i,
 };
 
+const TINY_DIMENSIONS = new Set(["0", "1", "0px", "1px"]);
+
+/** A remote image nobody can see: its only effect is telling the sender the email was opened. */
+function isTrackingPixel(img: HTMLImageElement): boolean {
+  if (!/^https?:/i.test(img.getAttribute("src") ?? "")) return false;
+  const { style } = img;
+  const dimensions = [
+    img.getAttribute("width"),
+    img.getAttribute("height"),
+    style.width,
+    style.height,
+  ];
+  return (
+    dimensions.some((d) => d !== null && TINY_DIMENSIONS.has(d.trim().toLowerCase())) ||
+    style.display === "none" ||
+    style.visibility === "hidden"
+  );
+}
+
+// Own instance because DOMPurify hooks are per instance: the shared default is
+// also used for compose and signature HTML, where images must not be dropped.
+const emailPurify = DOMPurify();
+emailPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node instanceof HTMLImageElement && isTrackingPixel(node)) node.remove();
+});
+
 function buildIframeHtml(
   sanitizedBody: string,
   useLightMode: boolean,
@@ -344,7 +370,7 @@ class EmailBodyCache {
     const stripped = stripLargeDataUris(body, useLightMode);
 
     const needsPreLine = isPlainTextInHtml(stripped);
-    const clean = DOMPurify.sanitize(stripped, SANITIZE_CONFIG);
+    const clean = emailPurify.sanitize(stripped, SANITIZE_CONFIG);
     const htmlContent = buildIframeHtml(clean, useLightMode, needsPreLine);
 
     return { isHtml: true, htmlContent };

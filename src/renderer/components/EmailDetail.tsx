@@ -239,20 +239,6 @@ function EmailBodyRenderer({
     (isHtml && htmlContent) || (recoveredHtml?.isHtml && recoveredHtml.htmlContent);
   const iframeSrcDoc = isHtml ? htmlContent : recoveredHtml?.htmlContent;
 
-  // Prefetch external images from the sanitized HTML so they're in the
-  // browser HTTP cache by the time the iframe renders. Runs on the
-  // DOMPurify output to avoid loading images from stripped contexts
-  // (e.g. HTML comments containing tracking pixels).
-  useEffect(() => {
-    if (!iframeSrcDoc) return;
-    const srcRegex = /<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi;
-    let match;
-    while ((match = srcRegex.exec(iframeSrcDoc)) !== null) {
-      const img = new Image();
-      img.src = match[1];
-    }
-  }, [iframeSrcDoc]);
-
   useEffect(() => {
     if (!iframeRef.current || !shouldRenderIframe || !iframeSrcDoc) return;
 
