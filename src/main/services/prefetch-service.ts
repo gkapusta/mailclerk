@@ -109,7 +109,6 @@ class PrefetchService {
   private activeAgentTaskIds = new Map<string, string>(); // emailId -> taskId (to detect superseded tasks)
   private forceQueuedDrafts = new Set<string>(); // emailIds that bypass analysis.needsReply check
   private completedAgentDraftLog: AgentDraftItem[] = []; // ring buffer, last 50
-  private processedDraftThreads = new Set<string>(); // threadIds with queued/processed agent drafts
 
   // Startup cache: populated by sync:get-emails to avoid duplicate getInboxEmails() call
   // at startup. Consumed once by processAllPending(), then closed to prevent non-startup
@@ -390,11 +389,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       const e = getEmail(task.emailId);
       if (e?.threadId) threadsWithDrafts.add(e.threadId);
     }
-    // Include threads already queued from a previous processAllPending() call
-    // whose items may still be in this.queue (not yet moved to agentDraftBacklog)
-    for (const threadId of this.processedDraftThreads) {
-      threadsWithDrafts.add(threadId);
-    }
     // Also scan the main queue for agent-draft items — covers the window between
     // being queued and being moved to agentDraftBacklog by processQueue()
     for (const task of this.queue) {
@@ -411,7 +405,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
           type: "agent-draft",
           priority: 5,
         });
-        this.processedDraftThreads.add(email.threadId);
       }
       log.info(
         `[Prefetch] Queueing ${needsDraft.length} agent drafts (${candidateEmails.length} candidate threads)`,
@@ -741,14 +734,13 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
           autoDraftAllowed &&
           !this.processedDrafts.has(emailId) &&
           !this.isThreadAlreadyQueuedForDraft(email.threadId) &&
-          this.isNewestReceivedInThread(email)
+          this.threadAwaitsDraft(email)
         ) {
           this.queue.push({
             emailId,
             type: "agent-draft",
             priority: 5,
           });
-          this.processedDraftThreads.add(email.threadId);
         }
       }
     } catch (error) {
@@ -1186,27 +1178,24 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
    */
   removeFromProcessedDrafts(emailId: string): void {
     this.processedDrafts.delete(emailId);
-    // Also clear thread-level tracking so the thread can be re-queued
-    const email = getEmail(emailId);
-    if (email?.threadId) this.processedDraftThreads.delete(email.threadId);
     // Clear active task tracking so the old task's catch block detects it was superseded
     this.activeAgentTaskIds.delete(emailId);
   }
 
   addToProcessedDrafts(emailId: string): void {
     this.processedDrafts.add(emailId);
-    // Also restore thread-level tracking to prevent duplicate drafts
-    const email = getEmail(emailId);
-    if (email?.threadId) this.processedDraftThreads.add(email.threadId);
   }
 
   /**
    * Check if any email from this thread already has an agent draft queued, running,
-   * in backlog, or processed. The agent drafting system operates on the whole thread,
-   * so we only need one draft per thread.
+   * or in backlog. The agent drafting system operates on the whole thread, so we
+   * only need one draft per thread.
+   *
+   * A finished run does not lock the thread: the agent may decide not to write
+   * anything, and a later reply must still be able to get a draft. Threads that
+   * do have a draft are excluded by threadAwaitsDraft.
    */
   private isThreadAlreadyQueuedForDraft(threadId: string): boolean {
-    if (this.processedDraftThreads.has(threadId)) return true;
     // Check active/queued items
     for (const [, item] of this.agentDraftItems) {
       const e = getEmail(item.emailId);
@@ -1228,13 +1217,14 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
   }
 
   /**
-   * A thread's draft belongs to its newest received message. When a later one
-   * exists, its own analysis decides whether the thread gets a draft.
+   * Whether this email's thread still needs a draft written against it: the
+   * thread has no draft yet, and the email is its newest received message (a
+   * thread's draft belongs to that message; a later one's own analysis decides).
    */
-  private isNewestReceivedInThread(email: DashboardEmail): boolean {
+  private threadAwaitsDraft(email: DashboardEmail): boolean {
     const date = Date.parse(email.date);
     return !getEmailsByThread(email.threadId, email.accountId).some(
-      (e) => !e.labelIds?.includes("SENT") && Date.parse(e.date) > date,
+      (e) => e.draft || (!e.labelIds?.includes("SENT") && Date.parse(e.date) > date),
     );
   }
 
@@ -1247,16 +1237,11 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // Clear processedDrafts since this is an explicit re-queue after draft cleanup.
     // Without this, a previously-processed email would be silently skipped.
     this.processedDrafts.delete(emailId);
-    // Skip if already queued/running — don't touch processedDraftThreads in this case,
-    // because the existing queue/running item still provides thread-level dedup via
-    // isThreadAlreadyQueuedForDraft's scan of agentDraftItems/backlog/queue.
+    // Skip if already queued/running
     if (this.agentDraftItems.has(emailId)) return;
     if (this.queue.some((t) => t.type === "agent-draft" && t.emailId === emailId)) return;
     if (this.agentDraftBacklog.some((t) => t.emailId === emailId)) return;
 
-    // Clear and re-set thread tracking only when we actually queue
-    const email = getEmail(emailId);
-    if (email?.threadId) this.processedDraftThreads.delete(email.threadId);
     log.info(`[Prefetch] Force-queueing agent draft for ${emailId} (thread received new reply)`);
     this.forceQueuedDrafts.add(emailId);
     this.queue.push({
@@ -1264,7 +1249,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       type: "agent-draft",
       priority: 5, // High priority — user cares about this thread
     });
-    if (email?.threadId) this.processedDraftThreads.add(email.threadId);
     this.processQueue();
   }
 
@@ -1348,7 +1332,6 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     this.processedClassify.clear();
     this.processedSenderProfiles.clear();
     this.processedDrafts.clear();
-    this.processedDraftThreads.clear();
     this.processedExtensionEnrichments.clear();
     this.pendingSenderLookups.clear();
     this.agentDraftBacklog = [];
