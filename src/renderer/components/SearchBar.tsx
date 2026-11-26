@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useAppStore } from "../store";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
 import { createSearchResponseGuard } from "../utils/search-response-guard";
@@ -82,9 +82,11 @@ interface SearchBarProps {
 export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [remoteResults, setRemoteResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(-1); // -1 means no selection
   const [hasNavigated, setHasNavigated] = useState(false); // Track if user used arrow keys
   const [isSearching, setIsSearching] = useState(false);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const {
     setSelectedEmailId,
@@ -100,8 +102,15 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   const accounts = useAppStore((state) => state.accounts);
   const isOnline = useAppStore((state) => state.isOnline);
 
-  // The "search all mail" affordance is at index === results.length
-  const searchAllMailIndex = results.length;
+  // Gmail hits the local index missed (archived, sent, or not yet synced)
+  // follow the local results, which keep their ranking and highlighting.
+  const displayResults: SearchResult[] = useMemo(() => {
+    const localIds = new Set(results.map((r) => r.id));
+    return [...results, ...remoteResults.filter((r) => !localIds.has(r.id))];
+  }, [results, remoteResults]);
+
+  // The "search all mail" affordance is at index === displayResults.length
+  const searchAllMailIndex = displayResults.length;
 
   const openQuickResult = useCallback(
     (result: SearchResult) => {
@@ -126,6 +135,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     if (!isOpen) {
       setQuery("");
       setResults([]);
+      setRemoteResults([]);
       setSelectedIndex(-1);
       setHasNavigated(false);
     }
@@ -165,6 +175,52 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       clearTimeout(timer);
     };
   }, [query, currentAccountId, isOpen]);
+
+  // Debounced Gmail search for mail the local index does not have. Longer
+  // debounce than local because each call is a Gmail roundtrip and fetches
+  // messages that are not cached yet.
+  useEffect(() => {
+    if (!isOpen || !query.trim() || !currentAccountId || !isOnline) {
+      setRemoteResults([]);
+      setIsSearchingRemote(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsSearchingRemote(true);
+      try {
+        const response: IpcResponse<{ emails: DashboardEmail[] }> =
+          await window.api.emails.searchRemote(query, currentAccountId, 10);
+        if (cancelled) return;
+        setRemoteResults(
+          response.success
+            ? response.data.emails.map((e) => ({
+                id: e.id,
+                threadId: e.threadId,
+                accountId: e.accountId ?? currentAccountId,
+                subject: e.subject,
+                from: e.from,
+                to: e.to,
+                date: e.date,
+                snippet: e.snippet ?? "",
+                rank: 0,
+              }))
+            : [],
+        );
+      } catch (error) {
+        // Non-fatal: the dropdown still shows local results
+        console.error("Remote quick search failed:", error);
+      } finally {
+        if (!cancelled) setIsSearchingRemote(false);
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, currentAccountId, isOnline, isOpen]);
 
   // Perform full Gmail search and show results (local + remote in parallel).
   // In unified ("all inboxes") mode, currentAccountId is null and we fan out
@@ -305,11 +361,11 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
           if (
             hasNavigated &&
             selectedIndex >= 0 &&
-            selectedIndex < results.length &&
-            results[selectedIndex]
+            selectedIndex < displayResults.length &&
+            displayResults[selectedIndex]
           ) {
             // User explicitly navigated to a result, select it
-            openQuickResult(results[selectedIndex]);
+            openQuickResult(displayResults[selectedIndex]);
           } else {
             // Either: no navigation, or selected "search all mail" row, or just pressed Enter
             if (query.trim()) {
@@ -320,7 +376,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       }
     },
     [
-      results,
+      displayResults,
       selectedIndex,
       hasNavigated,
       searchAllMailIndex,
@@ -363,7 +419,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
 
   // Determine footer hint text
   const footerHint =
-    hasNavigated && selectedIndex >= 0 && selectedIndex < results.length
+    hasNavigated && selectedIndex >= 0 && selectedIndex < displayResults.length
       ? "Enter to open"
       : "Enter to search all mail";
 
@@ -400,7 +456,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
             placeholder="Search emails... (try from:, to:, subject:)"
             className="flex-1 text-lg outline-none placeholder-gray-400 dark:text-gray-100 dark:placeholder-gray-500 bg-transparent"
           />
-          {isSearching && (
+          {(isSearching || isSearchingRemote) && (
             <svg className="w-5 h-5 text-blue-500 animate-spin" fill="none" viewBox="0 0 24 24">
               <circle
                 className="opacity-25"
@@ -424,9 +480,9 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
 
         {/* Results */}
         <div className="max-h-96 overflow-y-auto">
-          {results.length > 0 ? (
+          {displayResults.length > 0 ? (
             <div className="py-2">
-              {results.map((result, index) => (
+              {displayResults.map((result, index) => (
                 <button
                   key={result.id}
                   onClick={() => handleResultClick(result)}
@@ -445,6 +501,11 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
                         <span className="text-sm text-gray-400 dark:text-gray-500">
                           {formatDate(result.date)}
                         </span>
+                        {index >= results.length && (
+                          <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400">
+                            Gmail
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm text-gray-700 dark:text-gray-300 truncate mt-0.5">
                         {result.subject}
@@ -489,10 +550,10 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
                 </button>
               )}
             </div>
-          ) : query.trim() && !isSearching ? (
+          ) : query.trim() && !isSearching && !isSearchingRemote ? (
             <div className="py-2">
               <div className="px-4 py-4 text-center text-gray-500 dark:text-gray-400 text-sm">
-                No local results for &quot;{query}&quot;
+                No results for &quot;{query}&quot;
               </div>
               {/* "Search all mail" affordance when no local results */}
               <button
