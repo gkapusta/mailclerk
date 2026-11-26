@@ -79,12 +79,16 @@ interface SearchBarProps {
   onClose: () => void;
 }
 
+const SEARCH_ALL_KEY = "search-all-mail";
+
 export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [remoteResults, setRemoteResults] = useState<SearchResult[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(-1); // -1 means no selection
-  const [hasNavigated, setHasNavigated] = useState(false); // Track if user used arrow keys
+  // The arrow-key selection, by row identity (email id or SEARCH_ALL_KEY), not
+  // by position: Gmail results arrive late and shift positions, and Enter must
+  // still act on the row the user highlighted. null = no arrow-key selection.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [isSearchingRemote, setIsSearchingRemote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -111,6 +115,10 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
 
   // The "search all mail" affordance is at index === displayResults.length
   const searchAllMailIndex = displayResults.length;
+  const selectedIndex =
+    selectedKey === SEARCH_ALL_KEY
+      ? searchAllMailIndex
+      : displayResults.findIndex((r) => r.id === selectedKey);
 
   const openQuickResult = useCallback(
     (result: SearchResult) => {
@@ -136,8 +144,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       setQuery("");
       setResults([]);
       setRemoteResults([]);
-      setSelectedIndex(-1);
-      setHasNavigated(false);
+      setSelectedKey(null);
     }
   }, [isOpen]);
 
@@ -146,8 +153,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     if (!isOpen || !query.trim()) {
       setResults([]);
       setIsSearching(false);
-      setSelectedIndex(-1);
-      setHasNavigated(false);
+      setSelectedKey(null);
       return;
     }
 
@@ -341,29 +347,24 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      const keyAt = (index: number): string | null =>
+        index === searchAllMailIndex ? SEARCH_ALL_KEY : (displayResults[index]?.id ?? null);
       switch (e.key) {
         case "Escape":
           onClose();
           break;
         case "ArrowDown":
           e.preventDefault();
-          setHasNavigated(true);
           // Allow navigating to the "search all mail" row at the end
-          setSelectedIndex((i) => Math.min(i + 1, searchAllMailIndex));
+          setSelectedKey(keyAt(Math.min(selectedIndex + 1, searchAllMailIndex)));
           break;
         case "ArrowUp":
           e.preventDefault();
-          setHasNavigated(true);
-          setSelectedIndex((i) => Math.max(i - 1, i === -1 ? -1 : 0));
+          if (selectedIndex > 0) setSelectedKey(keyAt(selectedIndex - 1));
           break;
         case "Enter":
           e.preventDefault();
-          if (
-            hasNavigated &&
-            selectedIndex >= 0 &&
-            selectedIndex < displayResults.length &&
-            displayResults[selectedIndex]
-          ) {
+          if (selectedIndex >= 0 && selectedIndex < displayResults.length) {
             // User explicitly navigated to a result, select it
             openQuickResult(displayResults[selectedIndex]);
           } else {
@@ -375,15 +376,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
           break;
       }
     },
-    [
-      displayResults,
-      selectedIndex,
-      hasNavigated,
-      searchAllMailIndex,
-      query,
-      performFullSearch,
-      openQuickResult,
-    ],
+    [displayResults, selectedIndex, searchAllMailIndex, query, performFullSearch, openQuickResult],
   );
 
   const handleResultClick = (result: SearchResult) => {
@@ -419,7 +412,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
 
   // Determine footer hint text
   const footerHint =
-    hasNavigated && selectedIndex >= 0 && selectedIndex < displayResults.length
+    selectedIndex >= 0 && selectedIndex < displayResults.length
       ? "Enter to open"
       : "Enter to search all mail";
 
