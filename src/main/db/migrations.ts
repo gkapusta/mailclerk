@@ -551,6 +551,19 @@ const NUMBERED_MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE emails ADD COLUMN reply_to TEXT");
     },
   },
+  {
+    version: 17,
+    name: "add_scheduled_messages_attachments",
+    up: (db) => {
+      // Scheduled sends dropped attachments because they were never stored.
+      const columns = db.prepare("PRAGMA table_info(scheduled_messages)").all() as Array<{
+        name: string;
+      }>;
+      // Fresh databases have no table yet (SCHEMA adds the column).
+      if (columns.length === 0 || columns.some((c) => c.name === "attachments")) return;
+      db.exec("ALTER TABLE scheduled_messages ADD COLUMN attachments TEXT");
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

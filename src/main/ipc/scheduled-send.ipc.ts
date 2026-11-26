@@ -82,6 +82,7 @@ export function registerScheduledSendIpc(): void {
           bodyText: options.bodyText,
           inReplyTo: options.inReplyTo,
           references: options.references,
+          attachments: options.attachments,
           scheduledAt: options.scheduledAt,
           createdAt: now,
         });
@@ -159,6 +160,7 @@ export function registerScheduledSendIpc(): void {
               threadId: row.threadId || undefined,
               inReplyTo: row.inReplyTo || undefined,
               references: row.references || undefined,
+              attachments: row.attachments,
             });
             draftId = draft.id;
             log.info(`[ScheduledSend] Created Gmail draft ${draftId} from cancelled message ${id}`);
