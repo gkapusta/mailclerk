@@ -20,6 +20,7 @@ import { ShortcutHelp } from "./components/ShortcutHelp";
 import { KeyboardHints } from "./components/KeyboardHints";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { UndoSendToast } from "./components/UndoSendToast";
+import { LinkStatusBar } from "./components/LinkStatusBar";
 import { UndoActionToast } from "./components/UndoActionToast";
 import { DraftEditLearnedToast } from "./components/DraftEditLearnedToast";
 import { AnalysisOverrideLearnedToast } from "./components/AnalysisOverrideLearnedToast";
@@ -2294,6 +2295,8 @@ export default function App() {
         <GlobalErrorToast />
         <GlobalNoticeToast />
       </div>
+
+      <LinkStatusBar />
 
       {/* Global Snooze Menu Overlay */}
       <SnoozeOverlay />

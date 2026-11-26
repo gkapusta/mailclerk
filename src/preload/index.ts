@@ -1019,6 +1019,15 @@ const api = {
     },
   },
 
+  // Where the link under the mouse goes ("" when the mouse leaves it)
+  links: {
+    onHover: (callback: (url: string) => void): (() => void) => {
+      const handler = (_: Electron.IpcRendererEvent, url: string) => callback(url);
+      ipcRenderer.on("link:hover", handler);
+      return () => ipcRenderer.removeListener("link:hover", handler);
+    },
+  },
+
   // Usage / cost tracking
   usage: {
     getStats: (): Promise<unknown> => ipcRenderer.invoke("settings:get-usage-stats"),
