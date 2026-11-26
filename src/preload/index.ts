@@ -901,6 +901,10 @@ const api = {
     },
   },
 
+  dock: {
+    setBadgeCount: (count: number): void => ipcRenderer.send("app:set-badge-count", count),
+  },
+
   // Default mail app (mailto: handler)
   defaultMailApp: {
     isDefault: (): Promise<boolean> => ipcRenderer.invoke("default-mail-app:is-default"),

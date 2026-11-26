@@ -22,6 +22,7 @@ import type { AgentContext } from "../agents/types";
 import { DEFAULT_AGENT_DRAFTER_PROMPT } from "../../shared/types";
 import type { Email, DashboardEmail } from "../../shared/types";
 import { createLogger } from "./logger";
+import { notifyIfImportant } from "./new-mail-notifier";
 import { getThreadSummaryLine } from "./thread-summarizer";
 
 const log = createLogger("prefetch");
@@ -696,6 +697,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       // Notify renderer that this email was analyzed
       const notify = await getNotifyFn();
       notify(emailId);
+      notifyIfImportant(email, result);
 
       // Queue follow-up tasks based on analysis result
       const config = getConfig();

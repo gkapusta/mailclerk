@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   useAppStore,
   useThreadedEmails,
+  selectImportantUnreadCount,
   type Account,
   type SyncStatus,
   type PrefetchProgress,
@@ -711,6 +712,10 @@ export default function App() {
   const activeSearchQuery = useAppStore((s) => s.activeSearchQuery);
   const _activeSearchResults = useAppStore((s) => s.activeSearchResults);
   const expiredAccountIds = useAppStore((s) => s.expiredAccountIds);
+  const importantUnreadCount = useAppStore(selectImportantUnreadCount);
+  useEffect(() => {
+    window.api.dock.setBadgeCount(importantUnreadCount);
+  }, [importantUnreadCount]);
   const extensionAuthRequired = useAppStore((s) => s.extensionAuthRequired);
   const agentAuthRequired = useAppStore((s) => s.agentAuthRequired);
   const isOnline = useAppStore((s) => s.isOnline);

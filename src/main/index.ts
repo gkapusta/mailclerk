@@ -373,6 +373,11 @@ app.on("second-instance", (_event, argv) => {
 
 // ----------------------------------------------------------
 
+// Dock badge: the renderer owns the Important/Other routing, so it sends the count.
+ipcMain.on("app:set-badge-count", (_, count: number) => {
+  app.setBadgeCount(count);
+});
+
 // IPC: check if app is registered as default mailto handler
 ipcMain.handle("default-mail-app:is-default", () => {
   return app.isDefaultProtocolClient("mailto");

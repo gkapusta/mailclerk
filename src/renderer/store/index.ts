@@ -2038,6 +2038,42 @@ function selectInboxThreads(
   );
 }
 
+// Unread Important threads across all accounts, for the dock badge. Same rule
+// as the Important tab count in SplitTabs.
+const countImportantUnread = memoizeLast(
+  (
+    threads: EmailThread[],
+    snoozedThreadIds: AppState["snoozedThreadIds"],
+    recentlyUnsnoozedThreadIds: AppState["recentlyUnsnoozedThreadIds"],
+    splits: AppState["splits"],
+    labelDefinitions: AppState["labelDefinitions"],
+  ) => {
+    const exclusiveSplits = splits.filter((s) => s.exclusive);
+    return threads.filter(
+      (t) =>
+        t.isUnread &&
+        !snoozedThreadIds.has(t.threadId) &&
+        (recentlyUnsnoozedThreadIds.has(t.threadId) ||
+          !exclusiveSplits.some((s) => threadMatchesSplit(t, s))) &&
+        !isRoutedToOther(
+          t.analysis?.classification,
+          labelDefinitions,
+          t.analysis?.needsReply === true && !t.userReplied,
+        ),
+    ).length;
+  },
+);
+
+export function selectImportantUnreadCount(state: AppState): number {
+  return countImportantUnread(
+    selectInboxThreads(state.emails, null, state.accounts),
+    state.snoozedThreadIds,
+    state.recentlyUnsnoozedThreadIds,
+    state.splits,
+    state.labelDefinitions,
+  );
+}
+
 // Multiple mounted consumers (list, tabs, keyboard navigation, detail) need
 // identical threads. A component-local useMemo repeated the full grouping
 // for each consumer on every email update. Retain only the current inputs.
