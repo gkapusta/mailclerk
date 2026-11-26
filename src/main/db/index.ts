@@ -21,6 +21,7 @@ import { ClassificationSchema } from "../../shared/types";
 import { createLogger } from "../services/logger";
 import { parseAutoDraftTaskId, AUTO_DRAFT_TASK_ID_LIKE_PATTERN } from "../agents/task-id";
 import { runMigrations } from "./migrations";
+import { emailDateMs } from "./email-date";
 import { stripLargeDataUris } from "../../shared/body-sanitizer";
 
 const log = createLogger("db");
@@ -273,17 +274,19 @@ export function saveEmail(email: Email, accountId: string = "default"): void {
   // synchronous main-process scan into a multi-second freeze (see migration 8).
   const body = stripLargeDataUris(email.body);
   const bodyText = stripHtmlForSearch(body);
+  const fetchedAt = Date.now();
   // Preserve rowid: REPLACE can bypass the FTS delete trigger and leave old
   // postings behind. UPSERT also lets unchanged text skip reindexing.
   const stmt = db.prepare(`
-    INSERT INTO emails (id, account_id, thread_id, subject, from_address, to_address, cc_address, bcc_address, body, body_text, snippet, date, fetched_at, label_ids, attachments, message_id, in_reply_to, reply_to)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO emails (id, account_id, thread_id, subject, from_address, to_address, cc_address, bcc_address, body, body_text, snippet, date, date_ms, fetched_at, label_ids, attachments, message_id, in_reply_to, reply_to)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       account_id = excluded.account_id, thread_id = excluded.thread_id,
       subject = excluded.subject, from_address = excluded.from_address,
       to_address = excluded.to_address, cc_address = excluded.cc_address,
       bcc_address = excluded.bcc_address, body = excluded.body, body_text = excluded.body_text,
-      snippet = excluded.snippet, date = excluded.date, fetched_at = excluded.fetched_at,
+      snippet = excluded.snippet, date = excluded.date, date_ms = excluded.date_ms,
+      fetched_at = excluded.fetched_at,
       label_ids = excluded.label_ids, attachments = excluded.attachments,
       message_id = excluded.message_id, in_reply_to = excluded.in_reply_to,
       reply_to = excluded.reply_to
@@ -301,7 +304,8 @@ export function saveEmail(email: Email, accountId: string = "default"): void {
     bodyText,
     email.snippet || null,
     email.date,
-    Date.now(),
+    emailDateMs(email.date, fetchedAt),
+    fetchedAt,
     email.labelIds ? JSON.stringify(email.labelIds) : null,
     email.attachments?.length ? JSON.stringify(email.attachments) : null,
     email.messageIdHeader || null,
@@ -368,7 +372,7 @@ export function getAllEmails(accountId?: string): DashboardEmail[] {
   if (accountId) {
     query += ` WHERE e.account_id = ? `;
   }
-  query += ` ORDER BY e.date DESC`;
+  query += ` ORDER BY e.date_ms DESC`;
 
   const stmt = db.prepare(query);
   const tQuery = performance.now();
@@ -496,7 +500,7 @@ export function getSentEmails(accountId: string): DashboardEmail[] {
     LEFT JOIN analyses a ON e.id = a.email_id
     LEFT JOIN drafts d ON e.id = d.email_id
     WHERE EXISTS (SELECT 1 FROM json_each(e.label_ids) WHERE value = 'SENT') AND e.account_id = ?
-    ORDER BY e.date DESC
+    ORDER BY e.date_ms DESC
   `;
   const rows = db.prepare(query).all(accountId) as Record<string, unknown>[];
   const emails = rows.map(rowToDashboardEmail);
@@ -528,7 +532,7 @@ export function getEmailsByThread(threadId: string, accountId?: string): Dashboa
     LEFT JOIN analyses a ON e.id = a.email_id
     LEFT JOIN drafts d ON e.id = d.email_id
     WHERE e.thread_id IN (${placeholders})${accountFilter}
-    ORDER BY e.date ASC
+    ORDER BY e.date_ms ASC
   `;
 
   const params = accountId ? [...allThreadIds, accountId] : allThreadIds;
@@ -1019,7 +1023,7 @@ export function getSenderLabelHistory(
        FROM analyses a JOIN emails e ON e.id = a.email_id
        WHERE e.account_id = ? AND e.id != ? AND a.classification IS NOT NULL
          AND instr(lower(e.from_address), ?) > 0
-       ORDER BY e.date DESC LIMIT ?`,
+       ORDER BY e.date_ms DESC LIMIT ?`,
     )
     .all(accountId, excludeEmailId, senderEmail.toLowerCase(), limit * 3) as Array<{
     subject: string;
@@ -1336,7 +1340,7 @@ export function getRecentSentEmailsWithBody(limit: number = 100): SentEmailRow[]
       CASE WHEN subject LIKE 'Re:%' OR subject LIKE 'RE:%' THEN 1 ELSE 0 END as is_reply
     FROM emails
     WHERE label_ids LIKE '%"SENT"%'
-    ORDER BY date DESC
+    ORDER BY date_ms DESC
     LIMIT ?
   `);
   return stmt.all(limit) as SentEmailRow[];
@@ -1356,7 +1360,7 @@ export function getSentEmailsToRecipient(
     WHERE label_ids LIKE '%"SENT"%'
       AND (to_address LIKE ? OR to_address = ?)
       AND account_id = ?
-    ORDER BY date DESC
+    ORDER BY date_ms DESC
     LIMIT ?
   `);
   return stmt.all(`%<${recipientEmail}>%`, recipientEmail, accountId, limit) as SentEmailRow[];
@@ -1376,7 +1380,7 @@ export function getSentEmailsToSameDomain(
     WHERE label_ids LIKE '%"SENT"%'
       AND to_address LIKE ?
       AND account_id = ?
-    ORDER BY date DESC
+    ORDER BY date_ms DESC
     LIMIT ?
   `);
   return stmt.all(`%@${domain}>%`, accountId, limit) as SentEmailRow[];
@@ -1398,7 +1402,7 @@ export function getSentEmailsByFormalityRange(
     WHERE e.label_ids LIKE '%"SENT"%'
       AND e.account_id = ?
       AND cp.formality_score BETWEEN ? AND ?
-    ORDER BY e.date DESC
+    ORDER BY e.date_ms DESC
     LIMIT ?
   `);
   return stmt.all(accountId, low, high, limit) as SentEmailRow[];
@@ -2454,9 +2458,11 @@ export function searchEmails(query: string, options: SearchOptions = {}): Search
       params.push(accountId);
     }
 
-    // No date tiebreaker: e.date is RFC 2822 text, so it only sorts by weekday name.
-    sql += ` ORDER BY rank LIMIT ? OFFSET ?`;
-    params.push(limit, offset);
+    // Recency nudges near-equal matches: +0.0005 per day of age, so a year-old
+    // email loses ~0.18 against BM25 scores that typically span -0.1 to -5.
+    // Clamped at zero so a future-dated (forged) header earns no bonus.
+    sql += ` ORDER BY rank + MAX(0, ? - e.date_ms) / 86400000.0 * 0.0005 LIMIT ? OFFSET ?`;
+    params.push(Date.now(), limit, offset);
 
     // Keep FTS as the outer loop. With an account filter SQLite otherwise
     // chooses the account index and re-runs MATCH for every cached email.
@@ -2494,7 +2500,7 @@ export function searchEmails(query: string, options: SearchOptions = {}): Search
         params.push(accountId);
       }
 
-      sql += ` ORDER BY e.date DESC LIMIT ? OFFSET ?`;
+      sql += ` ORDER BY e.date_ms DESC LIMIT ? OFFSET ?`;
       params.push(limit, offset);
 
       const stmt = db.prepare(sql);
@@ -2530,7 +2536,7 @@ export function getSearchSuggestions(query: string, limit: number = 10): string[
       SELECT DISTINCT from_address as address
       FROM emails
       WHERE from_address LIKE ?
-      ORDER BY date DESC
+      ORDER BY date_ms DESC
       LIMIT ?
     `);
 

@@ -12,6 +12,7 @@ import type BetterSqlite3 from "better-sqlite3";
 import { createLogger } from "../services/logger";
 import { stripLargeDataUris, DATA_URI_STRIP_THRESHOLD } from "../../shared/body-sanitizer";
 import { FTS5_TRIGGERS } from "./schema";
+import { emailDateMs } from "./email-date";
 
 const log = createLogger("db-migrations");
 
@@ -562,6 +563,30 @@ const NUMBERED_MIGRATIONS: Migration[] = [
       // Fresh databases have no table yet (SCHEMA adds the column).
       if (columns.length === 0 || columns.some((c) => c.name === "attachments")) return;
       db.exec("ALTER TABLE scheduled_messages ADD COLUMN attachments TEXT");
+    },
+  },
+  {
+    version: 18,
+    name: "add_emails_date_ms",
+    up: (db) => {
+      const columns = db.prepare("PRAGMA table_info(emails)").all() as Array<{ name: string }>;
+      // Fresh databases have no emails table yet (SCHEMA adds the column).
+      if (columns.length === 0 || columns.some((c) => c.name === "date_ms")) return;
+      // SQLite requires a default to add a NOT NULL column; the backfill below
+      // overwrites it for every row.
+      db.exec("ALTER TABLE emails ADD COLUMN date_ms INTEGER NOT NULL DEFAULT 0");
+      const rows = db.prepare("SELECT id, date, fetched_at FROM emails").all() as Array<{
+        id: string;
+        date: string;
+        fetched_at: number;
+      }>;
+      const update = db.prepare("UPDATE emails SET date_ms = ? WHERE id = ?");
+      for (const row of rows) {
+        update.run(emailDateMs(row.date, row.fetched_at), row.id);
+      }
+      // Indexed the RFC 2822 text, useless for ordering. SCHEMA creates the
+      // (account_id, date_ms) replacement.
+      db.exec("DROP INDEX IF EXISTS idx_emails_date");
     },
   },
 ];

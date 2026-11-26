@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS emails (
   attachments TEXT,
   message_id TEXT,
   in_reply_to TEXT,
-  reply_to TEXT
+  reply_to TEXT,
+  date_ms INTEGER NOT NULL
 );
 
 -- Analysis results from Claude
@@ -334,7 +335,7 @@ CREATE INDEX IF NOT EXISTS idx_draft_memories_last_voted ON draft_memories(last_
 
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_emails_thread ON emails(thread_id);
-CREATE INDEX IF NOT EXISTS idx_emails_date ON emails(date);
+CREATE INDEX IF NOT EXISTS idx_emails_account_date_ms ON emails(account_id, date_ms);
 CREATE INDEX IF NOT EXISTS idx_emails_account ON emails(account_id);
 -- Keep inbox refresh proportional to visible mail, even with a large archive.
 CREATE INDEX IF NOT EXISTS idx_emails_inbox ON emails(account_id, thread_id)
