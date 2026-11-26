@@ -161,18 +161,21 @@ const SANITIZE_CONFIG = {
 
 const TINY_DIMENSIONS = new Set(["0", "1", "0px", "1px"]);
 
-/** A remote image nobody can see: its only effect is telling the sender the email was opened. */
+function isTiny(...values: Array<string | null>): boolean {
+  return values.some((v) => v !== null && TINY_DIMENSIONS.has(v.trim().toLowerCase()));
+}
+
+/**
+ * A remote image nobody can see: its only effect is telling the sender the
+ * email was opened. Both axes must be tiny, so 1px-wide spacer images in old
+ * table layouts (width="1" height="20") keep their place.
+ */
 function isTrackingPixel(img: HTMLImageElement): boolean {
   if (!/^https?:/i.test(img.getAttribute("src") ?? "")) return false;
   const { style } = img;
-  const dimensions = [
-    img.getAttribute("width"),
-    img.getAttribute("height"),
-    style.width,
-    style.height,
-  ];
   return (
-    dimensions.some((d) => d !== null && TINY_DIMENSIONS.has(d.trim().toLowerCase())) ||
+    (isTiny(img.getAttribute("width"), style.width) &&
+      isTiny(img.getAttribute("height"), style.height)) ||
     style.display === "none" ||
     style.visibility === "hidden"
   );
