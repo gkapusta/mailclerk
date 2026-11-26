@@ -1067,8 +1067,11 @@ export class GmailClient {
     ): (string | { name: string; address: string })[] => {
       if (!options.recipientNames) return addresses;
       return addresses.map((addr) => {
-        const name = options.recipientNames![extractEmail(addr).toLowerCase()];
-        if (name) return { name, address: addr };
+        // nodemailer takes `address` literally, so a "Name <email>" recipient
+        // must be reduced to the bare address or it goes out mangled and bounces.
+        const address = extractEmail(addr);
+        const name = options.recipientNames![address.toLowerCase()];
+        if (name) return { name, address };
         return addr;
       });
     };
