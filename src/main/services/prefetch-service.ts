@@ -350,18 +350,28 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       }
     }
 
-    // Queue agent-mode drafts for analyzed emails that need reply and don't have drafts.
-    // Respects autoDraft config: skip entirely if disabled.
-    // Deduplicate by thread — only draft for the newest email per thread, since one
-    // draft reply per thread is all that's needed.
+    // Queue agent-mode drafts, at most one per thread. Respects autoDraft config.
+    // A thread's needs-reply verdict is its newest received message's (the one
+    // the Reply pill reads), so that message is both the gate and the draft
+    // target. Drafting against an older needs-reply message would answer a stale
+    // point in the conversation. An unanalyzed newest message is handled by
+    // processAnalysis once it is analyzed.
     const autoDraft = config.autoDraft;
     const skipAgentDrafts = autoDraft?.enabled === false;
     if (skipAgentDrafts) {
       log.info("[Prefetch] Auto-drafting disabled in config — skipping agent drafts");
     }
+    const newestReceivedPerThread = new Map<string, DashboardEmail>();
+    for (const e of inboxEmails) {
+      if (e.labelIds?.includes("SENT")) continue;
+      const current = newestReceivedPerThread.get(e.threadId);
+      if (!current || Date.parse(e.date) > Date.parse(current.date)) {
+        newestReceivedPerThread.set(e.threadId, e);
+      }
+    }
     const candidateEmails = skipAgentDrafts
       ? []
-      : inboxEmails.filter(
+      : [...newestReceivedPerThread.values()].filter(
           (e) =>
             e.analysis?.needsReply &&
             !this.processedDrafts.has(e.id) &&
@@ -393,15 +403,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         if (e?.threadId) threadsWithDrafts.add(e.threadId);
       }
     }
-    const newestPerThread = new Map<string, (typeof candidateEmails)[0]>();
-    for (const email of candidateEmails) {
-      if (threadsWithDrafts.has(email.threadId)) continue;
-      const existing = newestPerThread.get(email.threadId);
-      if (!existing || new Date(email.date).getTime() > new Date(existing.date).getTime()) {
-        newestPerThread.set(email.threadId, email);
-      }
-    }
-    const needsDraft = Array.from(newestPerThread.values());
+    const needsDraft = candidateEmails.filter((e) => !threadsWithDrafts.has(e.threadId));
     if (needsDraft.length > 0) {
       for (const email of needsDraft) {
         this.queue.push({
@@ -412,7 +414,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         this.processedDraftThreads.add(email.threadId);
       }
       log.info(
-        `[Prefetch] Queueing ${needsDraft.length} agent drafts (${candidateEmails.length} candidates deduplicated to ${needsDraft.length} threads)`,
+        `[Prefetch] Queueing ${needsDraft.length} agent drafts (${candidateEmails.length} candidate threads)`,
       );
       this.processQueue();
     }
@@ -738,7 +740,8 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         if (
           autoDraftAllowed &&
           !this.processedDrafts.has(emailId) &&
-          !this.isThreadAlreadyQueuedForDraft(email.threadId)
+          !this.isThreadAlreadyQueuedForDraft(email.threadId) &&
+          this.isNewestReceivedInThread(email)
         ) {
           this.queue.push({
             emailId,
@@ -1222,6 +1225,17 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       }
     }
     return false;
+  }
+
+  /**
+   * A thread's draft belongs to its newest received message. When a later one
+   * exists, its own analysis decides whether the thread gets a draft.
+   */
+  private isNewestReceivedInThread(email: DashboardEmail): boolean {
+    const date = Date.parse(email.date);
+    return !getEmailsByThread(email.threadId, email.accountId).some(
+      (e) => !e.labelIds?.includes("SENT") && Date.parse(e.date) > date,
+    );
   }
 
   /**
