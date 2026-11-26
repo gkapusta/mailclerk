@@ -29,12 +29,14 @@ const requireFromHere = createRequire(import.meta.url);
  * Wraps a SonicBoom destination so that writes to a destroyed stream are
  * silently dropped instead of throwing "SonicBoom destroyed". This prevents
  * logger errors from propagating up through IPC handlers during shutdown
- * race conditions (see GitHub issue #67).
+ * race conditions (see GitHub issue #67). Takes a getter so the daily file
+ * can be swapped underneath it.
  */
-function safeSonicBoomWrapper(dest: SonicBoom): Writable & { flushSync?: () => void } {
+function safeSonicBoomWrapper(getDest: () => SonicBoom): Writable & { flushSync?: () => void } {
   const wrapper = new Writable({
     write(chunk, _encoding, callback) {
       try {
+        const dest = getDest();
         if ((dest as unknown as { destroyed: boolean }).destroyed) {
           callback();
           return;
@@ -58,6 +60,7 @@ function safeSonicBoomWrapper(dest: SonicBoom): Writable & { flushSync?: () => v
   // flush the underlying SonicBoom buffer to disk.
   (wrapper as Writable & { flushSync: () => void }).flushSync = () => {
     try {
+      const dest = getDest();
       if (!(dest as unknown as { destroyed: boolean }).destroyed) dest.flushSync();
     } catch {
       /* best effort */
@@ -173,32 +176,69 @@ function resolveWritableLogDir(): string {
   return primary;
 }
 
+/** Local calendar date as YYYY-MM-DD: the file name is read by a person, so it follows their clock. */
+function localDay(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Built from calendar fields, not +24h, so it stays on midnight across DST changes. */
+function nextLocalMidnight(now: Date): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+}
+
+function openLogFile(logDir: string, day: string): SonicBoom {
+  const logFile = join(logDir, `${day}.log`);
+  _activeLogPath = logFile;
+  // pino.destination() returns SonicBoom at runtime but is typed as DestinationStream.
+  // Attach an error handler immediately so that if the file descriptor fails to
+  // open (fd = -1), the error is swallowed rather than crashing the app with
+  // an unhandled "fd is out of range" RangeError (see GitHub issue #97).
+  const dest = pino.destination({ dest: logFile, sync: false, mkdir: true }) as SonicBoom;
+  dest.on("error", (err) => {
+    // Best-effort: log to stderr so there's a breadcrumb, but never throw.
+    // eslint-disable-next-line no-console
+    console.error("[logger] SonicBoom file destination error:", err);
+  });
+  return dest;
+}
+
 function initLogger(): Logger {
   const logDir = resolveWritableLogDir();
 
   cleanOldLogs(logDir);
 
-  const today = new Date().toISOString().split("T")[0];
-  const logFile = join(logDir, `${today}.log`);
-  _activeLogPath = logFile;
+  // The app stays open for days, so the file rolls at local midnight instead of
+  // being fixed at launch. Retention runs on each roll for the same reason.
+  let day = localDay(new Date());
+  let rollAt = nextLocalMidnight(new Date());
+  let fileDest = openLogFile(logDir, day);
+  _destinations = [fileDest];
+  const currentFileDest = (): SonicBoom => {
+    if (Date.now() < rollAt) return fileDest;
+    const now = new Date();
+    rollAt = nextLocalMidnight(now);
+    // The deadline can pass without the date changing if the clock moved back.
+    if (localDay(now) === day) return fileDest;
+    day = localDay(now);
+    const previous = fileDest;
+    fileDest = openLogFile(logDir, day);
+    _destinations = [fileDest, ..._destinations.filter((d) => d !== previous)];
+    try {
+      previous.end();
+    } catch {
+      /* best effort, the new file is already live */
+    }
+    cleanOldLogs(logDir);
+    return fileDest;
+  };
+
   // Print to stderr so the path is visible in the dev terminal and in any
   // captured stderr from packaged launches. Without this we have no way to
   // tell where logs are actually going if the primary dir falls through.
   // eslint-disable-next-line no-console
-  console.error(`[logger] Writing logs to ${logFile}`);
+  console.error(`[logger] Writing logs to ${_activeLogPath}`);
   const dev = isDev();
-
-  // pino.destination() returns SonicBoom at runtime but is typed as DestinationStream.
-  // Attach an error handler immediately so that if the file descriptor fails to
-  // open (fd = -1), the error is swallowed rather than crashing the app with
-  // an unhandled "fd is out of range" RangeError (see GitHub issue #97).
-  const fileDest = pino.destination({ dest: logFile, sync: false, mkdir: true }) as SonicBoom;
-  fileDest.on("error", (err) => {
-    // Best-effort: log to stderr so there's a breadcrumb, but never throw.
-    // eslint-disable-next-line no-console
-    console.error("[logger] SonicBoom file destination error:", err);
-  });
-  _destinations = [fileDest];
 
   const streams: pino.StreamEntry[] = [
     // Async writes — closeLogs() ends the SonicBoom destinations in before-quit,
@@ -206,7 +246,7 @@ function initLogger(): Logger {
     // Wrapped in safeSonicBoomWrapper so writes after destroy are silently dropped.
     {
       level: "debug" as const,
-      stream: safeSonicBoomWrapper(fileDest),
+      stream: safeSonicBoomWrapper(currentFileDest),
     },
   ];
 
@@ -233,7 +273,7 @@ function initLogger(): Logger {
       _destinations.push(stdoutDest);
       streams.push({
         level: "debug" as const,
-        stream: safeSonicBoomWrapper(stdoutDest),
+        stream: safeSonicBoomWrapper(() => stdoutDest),
       });
     }
   }
