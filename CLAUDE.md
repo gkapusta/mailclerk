@@ -113,7 +113,7 @@ Desktop Gmail client with AI-powered email analysis and draft generation. Built 
 - **Thread view**: Emails grouped by thread with expandable message details (To/From/Date)
 
 ### AI-Powered Features
-- **AI backends**: every feature runs on OpenRouter, the local Claude Code login, or the local Codex login (Settings → AI). See `docs/plans/2026-09-24-ai-backends.md`
+- **AI backends**: every feature runs on OpenRouter, the local Claude Code login, or the local Codex login (Settings → AI).
 - **Email analysis**: Jev (TypeSafe, via OpenRouter) decides which emails need replies; unsure cases escalate to the analysis LLM
 - **Draft generation**: AI-generated reply drafts considering analysis context
 - **Sender lookup**: Web search via Claude to find sender info (role, company, background) - displayed in sidebar panel
