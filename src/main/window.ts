@@ -1,4 +1,11 @@
-import { BrowserWindow, shell, nativeTheme, app } from "electron";
+import {
+  BrowserWindow,
+  Menu,
+  shell,
+  nativeTheme,
+  app,
+  type MenuItemConstructorOptions,
+} from "electron";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { is } from "@electron-toolkit/utils";
@@ -132,6 +139,42 @@ export function createWindow(): BrowserWindow {
   // Unicode host in its punycode (xn--) form.
   mainWindow.webContents.on("update-target-url", (_event, url) => {
     mainWindow?.webContents.send("link:hover", url);
+  });
+
+  // Electron shows no right-click menu by default. Offer spelling
+  // suggestions first, like native apps, then the usual edit actions.
+  mainWindow.webContents.on("context-menu", (_event, params) => {
+    const contents = mainWindow?.webContents;
+    if (!contents) return;
+    const items: MenuItemConstructorOptions[] = [];
+    if (params.misspelledWord) {
+      if (params.dictionarySuggestions.length === 0) {
+        items.push({ label: "No Guesses Found", enabled: false });
+      }
+      for (const suggestion of params.dictionarySuggestions) {
+        items.push({ label: suggestion, click: () => contents.replaceMisspelling(suggestion) });
+      }
+      items.push(
+        { type: "separator" },
+        {
+          label: "Learn Spelling",
+          click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+        },
+        { type: "separator" },
+      );
+    }
+    if (params.isEditable) {
+      items.push(
+        { role: "cut", enabled: params.editFlags.canCut },
+        { role: "copy", enabled: params.editFlags.canCopy },
+        { role: "paste", enabled: params.editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll" },
+      );
+    } else if (params.selectionText.trim()) {
+      items.push({ role: "copy" });
+    }
+    if (items.length > 0) Menu.buildFromTemplate(items).popup();
   });
 
   // HMR for renderer base on electron-vite cli
