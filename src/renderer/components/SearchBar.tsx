@@ -48,6 +48,22 @@ function decodeHtmlEntities(text: string): string {
   return textarea.value;
 }
 
+// Local search snippets come from FTS5 snippet() with literal <mark>...</mark>
+// around matched terms. Split on the markers and render them as elements
+// instead of injecting HTML.
+function renderSnippet(snippet: string): React.ReactNode {
+  return snippet.split(/(<mark>[^<]*<\/mark>)/g).map((part, i) => {
+    const marked = part.match(/^<mark>([^<]*)<\/mark>$/);
+    return marked ? (
+      <mark key={i} className="bg-yellow-100 dark:bg-amber-900/40 text-inherit rounded-sm">
+        {decodeHtmlEntities(marked[1])}
+      </mark>
+    ) : (
+      <span key={i}>{decodeHtmlEntities(part)}</span>
+    );
+  });
+}
+
 function mergeUniqueById(lists: DashboardEmail[][]): DashboardEmail[] {
   const seen = new Map<string, DashboardEmail>();
   for (const list of lists) {
@@ -435,7 +451,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
                       </div>
                       {result.snippet && (
                         <div className="text-sm text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                          {decodeHtmlEntities(result.snippet)}
+                          {renderSnippet(result.snippet)}
                         </div>
                       )}
                     </div>

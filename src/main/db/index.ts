@@ -2425,18 +2425,22 @@ export function searchEmails(query: string, options: SearchOptions = {}): Search
     return [];
   }
 
-  // Try FTS5 first
+  // Try FTS5 first.
+  // Rank with column weights (subject 10, body 1, from 5, to 3) so subject and
+  // sender matches beat a stray word deep in a long body. The snippet marks
+  // matched body terms; SQLite evaluates it only for rows that survive LIMIT.
   let rows: Array<Record<string, unknown>> = [];
   try {
     let sql = `
       SELECT
         e.id, e.thread_id as threadId, e.account_id as accountId,
         e.subject, e.from_address as "from", e.to_address as "to", e.cc_address as "cc", e.bcc_address as "bcc",
-        e.date, e.snippet,
+        e.date,
+        COALESCE(NULLIF(snippet(emails_fts, 1, '<mark>', '</mark>', '...', 32), ''), e.snippet) as snippet,
         rank
       FROM emails_fts
       CROSS JOIN emails e ON emails_fts.rowid = e.rowid
-      WHERE emails_fts MATCH ?
+      WHERE emails_fts MATCH ? AND rank MATCH 'bm25(10.0, 1.0, 5.0, 3.0)'
     `;
 
     const params: (string | number)[] = [finalQuery];
@@ -2446,7 +2450,8 @@ export function searchEmails(query: string, options: SearchOptions = {}): Search
       params.push(accountId);
     }
 
-    sql += ` ORDER BY rank, e.date DESC LIMIT ? OFFSET ?`;
+    // No date tiebreaker: e.date is RFC 2822 text, so it only sorts by weekday name.
+    sql += ` ORDER BY rank LIMIT ? OFFSET ?`;
     params.push(limit, offset);
 
     // Keep FTS as the outer loop. With an account filter SQLite otherwise
