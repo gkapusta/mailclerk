@@ -264,6 +264,8 @@ All config lives under `app.getPath("userData")` — `~/Library/Application Supp
 
 **IMPORTANT:** Reading from `~/Library/Application Support/MailClerk/` is always fine, but **never write to, modify, or delete files in that production directory without explicitly asking first**. This is real user data shared across packaged app installs. Dev runs use `.dev-data/` instead.
 
+Before the rename the packaged app used `~/Library/Application Support/exo/`. On the first packaged launch, `copyLegacyDataDir()` in `src/main/data-dir.ts` copies it into the MailClerk dir and leaves the old dir untouched as a backup. The same never-write rule applies to it.
+
 Hard rules learned from a real incident (July 2026 — a cleanup script deleted the production `exo-config.json`, wiping the user's API keys and settings):
 
 - **Cleanup code in scripts must only ever target project-local paths** (`.dev-data/`, tmp dirs). Never construct a cleanup path from `$HOME` or `homedir()`.

@@ -25,11 +25,14 @@
  * if they want isolation, but the default path is safe (separate from
  * .dev-data/, so production-mode dev runs aren't affected).
  */
-import { join, dirname } from "path";
+import { join, dirname, basename } from "path";
 import { tmpdir } from "os";
-import { existsSync } from "fs";
+import { existsSync, cpSync, renameSync, rmSync } from "fs";
 import { createRequire } from "module";
 import { getUserDataOverride } from "./user-data-override";
+import { createLogger } from "./services/logger";
+
+const log = createLogger("data-dir");
 
 const requireFromHere = createRequire(import.meta.url);
 
@@ -107,4 +110,39 @@ export function getDataDir(): string {
     _devDataDir = join(projectRoot, ".dev-data");
   }
   return _devDataDir;
+}
+
+/**
+ * One-time copy of the packaged app's data from its pre-rename dir (Exo) into
+ * the current userData dir (MailClerk). Copies, never moves: the old dir stays
+ * as a backup. Files already in the new dir are never overwritten.
+ *
+ * Keyed on data/exo.db, not on the new dir existing, because Chromium and the
+ * logger can create the new userData dir before this runs. data/ is staged and
+ * renamed into place last so a failed copy never leaves exo.db without its WAL
+ * (silently missing recent writes) or a WAL beside a fresh database.
+ */
+export function copyLegacyDataDir(oldDir: string, newDir: string): void {
+  const oldData = join(oldDir, "data");
+  const newData = join(newDir, "data");
+  if (!existsSync(join(oldData, "exo.db")) || existsSync(join(newData, "exo.db"))) return;
+
+  const staging = join(newDir, "data.copying");
+  try {
+    cpSync(oldDir, newDir, {
+      recursive: true,
+      force: false,
+      errorOnExist: false,
+      // Singleton* are Chromium's lock entries for the Exo process that made
+      // them. cpSync would rewrite the relative SingletonLock symlink into an
+      // absolute path back into the old dir.
+      filter: (src) => src !== oldData && !basename(src).startsWith("Singleton"),
+    });
+    rmSync(staging, { recursive: true, force: true });
+    cpSync(oldData, staging, { recursive: true });
+    renameSync(staging, newData);
+    log.info(`[DataDir] Copied legacy data dir ${oldDir} to ${newDir}`);
+  } catch (err) {
+    log.error({ err }, `[DataDir] Failed to copy legacy data dir ${oldDir} to ${newDir}`);
+  }
 }

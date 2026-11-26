@@ -4,7 +4,7 @@ import { readFileSync, existsSync, readdirSync } from "fs";
 import { optimizer, is } from "@electron-toolkit/utils";
 import Store from "electron-store";
 
-import { getDataDir } from "./data-dir";
+import { getDataDir, copyLegacyDataDir } from "./data-dir";
 import { createLogger, closeLogs } from "./services/logger";
 
 const log = createLogger("app");
@@ -61,6 +61,9 @@ import * as calendarExtension from "../extensions/mail-ext-calendar/src/index";
 // worktrees. Must run before any `app.getPath("userData")` call below.
 if (is.dev || process.env.MAILCLERK_USER_DATA_DIR) {
   app.setPath("userData", getDataDir());
+} else {
+  // Must run before anything opens the DB or the config store in userData.
+  copyLegacyDataDir(join(app.getPath("appData"), "exo"), app.getPath("userData"));
 }
 // Surface an active override loudly: a leftover `export MAILCLERK_USER_DATA_DIR`
 // silently redirects a production launch to a scratch dir — the user sees an
