@@ -93,6 +93,10 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
   // Single event listener registered once. All state is read fresh from the
   // Zustand store via getState() at keypress time, eliminating stale closures.
   useEffect(() => {
+    // True when the mouse moved after the last j/k navigation: 'x' then acts on
+    // the hovered row instead of the keyboard cursor.
+    let pointerMovedLast = false;
+
     const handler = (e: KeyboardEvent) => {
       // Read ALL state fresh from the store at keypress time.
       // This is the critical fix: getState() always returns current state,
@@ -667,10 +671,17 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       } = state;
       const isMultiSelect = selectedThreadIds.size > 0;
 
-      // --- 'x': toggle current thread in multi-select ---
-      if (e.key === "x" && selectedThreadId) {
+      // --- 'x': toggle a thread in multi-select ---
+      // The row under the mouse wins when the mouse moved after the last j/k,
+      // so threads can be picked while skimming with the mouse without opening
+      // each one. Otherwise the keyboard cursor's thread.
+      const hoveredRow = pointerMovedLast
+        ? document.querySelector<HTMLElement>("[data-thread-id]:hover")
+        : null;
+      const xTarget = hoveredRow?.dataset.threadId ?? selectedThreadId;
+      if (e.key === "x" && xTarget) {
         e.preventDefault();
-        toggleThreadSelected(selectedThreadId);
+        toggleThreadSelected(xTarget);
         return;
       }
 
@@ -682,6 +693,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       ) {
         e.preventDefault();
         markNavigationActive();
+        pointerMovedLast = false;
         if (visibleThreads.length === 0) return;
         const currentIndex = visibleThreads.findIndex((t) => t.threadId === selectedThreadId);
         if (currentIndex < 0) return;
@@ -776,6 +788,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           e.preventDefault();
           // Defer any pending sync-driven store updates while navigating
           markNavigationActive();
+          pointerMovedLast = false;
           if (activeSearchQuery) {
             navigateSearchResults("down");
           } else {
@@ -788,6 +801,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           if (e.shiftKey && e.key.startsWith("Arrow")) break;
           e.preventDefault();
           markNavigationActive();
+          pointerMovedLast = false;
           if (activeSearchQuery) {
             navigateSearchResults("up");
           } else {
@@ -1119,9 +1133,18 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
       // Cmd+K, Cmd+J, Cmd+,, and Cmd+A are handled above, before the switch
     };
 
+    // Chromium fires synthetic mousemoves with zero movement when content
+    // scrolls under a still pointer (e.g. j/k scrolling the list); only real
+    // pointer motion counts.
+    const onMouseMove = (e: MouseEvent) => {
+      if (e.movementX !== 0 || e.movementY !== 0) pointerMovedLast = true;
+    };
+
     window.addEventListener("keydown", handler);
+    window.addEventListener("mousemove", onMouseMove);
     return () => {
       window.removeEventListener("keydown", handler);
+      window.removeEventListener("mousemove", onMouseMove);
       if (gPrefixTimeoutRef.current) {
         clearTimeout(gPrefixTimeoutRef.current);
       }
