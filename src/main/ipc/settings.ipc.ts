@@ -25,7 +25,12 @@ import {
   codexModelForTier,
   resolveModelId,
 } from "../../shared/types";
-import { migrateConfigToV4, migrateConfigToV5, migrateConfigToV6 } from "./config-migrations";
+import {
+  migrateConfigToV4,
+  migrateConfigToV5,
+  migrateConfigToV6,
+  migrateConfigToV7,
+} from "./config-migrations";
 import { jevSettingsFrom } from "../services/jev-classifier";
 import type { TriageOptions } from "../services/email-analyzer";
 import { resetAnalyzer } from "./analysis.ipc";
@@ -81,7 +86,7 @@ function getStore(): Store<{ config: Config }> {
           // Keep in sync with the latest migration version in getConfig() so a
           // fresh install starts current and doesn't trigger a no-op migration
           // write on first load.
-          configVersion: 6,
+          configVersion: 7,
         },
       },
     });
@@ -124,6 +129,11 @@ export function getConfig(): Config {
 
   if ((config.configVersion ?? 0) < 6) {
     config = migrateConfigToV6(config);
+    getStore().set("config", config);
+  }
+
+  if ((config.configVersion ?? 0) < 7) {
+    config = migrateConfigToV7(config);
     getStore().set("config", config);
   }
 

@@ -521,7 +521,9 @@ const ClassifierConfigSchema = z.object({
   engine: z.enum(["jev", "llm"]).default("jev"),
   jevModel: z.string().default(DEFAULT_JEV_MODEL),
   yesThreshold: z.number().min(0.5).max(1).default(0.85),
-  noThreshold: z.number().min(0).max(0.5).default(0.15),
+  // 0.30, not lower: from Sep to Dec 2026 the LLM said "no reply" to 99% of the
+  // emails Jev scored between 0.15 and 0.30, so escalating them only cost time.
+  noThreshold: z.number().min(0).max(0.5).default(0.3),
   // A label applies when Jev's calibrated p(yes) reaches this. Labels don't
   // escalate: with several labels per email, an "unsure" band would send
   // nearly every email to the LLM.

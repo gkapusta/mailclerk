@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   DEFAULT_ANALYSIS_PROMPT,
+  DEFAULT_CLASSIFIER_CONFIG,
   LabelColorSchema,
   LabelDefinitionSchema,
   LlmProviderSchema,
@@ -119,5 +120,24 @@ export function migrateConfigToV6(config: Config): Config {
     ...config,
     ...(config.labels ? { labels } : {}),
     configVersion: 6,
+  };
+}
+
+/** Jev's "no" threshold default before v7. */
+const V6_DEFAULT_NO_THRESHOLD = 0.15;
+
+/**
+ * v7: the default noThreshold rose to 0.30. Settings saves store the whole
+ * classifier object, so a saved old default would shadow the new one; replace
+ * it, and keep any other value as a deliberate choice.
+ */
+export function migrateConfigToV7(config: Config): Config {
+  const classifier = config.classifier;
+  return {
+    ...config,
+    ...(classifier?.noThreshold === V6_DEFAULT_NO_THRESHOLD
+      ? { classifier: { ...classifier, noThreshold: DEFAULT_CLASSIFIER_CONFIG.noThreshold } }
+      : {}),
+    configVersion: 7,
   };
 }
