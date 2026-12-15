@@ -25,9 +25,9 @@ const UnsubscribeResponseSchema = z.object({
   data: z
     .discriminatedUnion("method", [
       z.object({ method: z.literal("one-click") }),
-      z.object({ method: z.literal("email"), to: z.string() }),
       z.object({ method: z.literal("browser"), url: z.string() }),
       z.object({ method: z.literal("none") }),
+      z.object({ method: z.literal("unverified") }),
     ])
     .optional(),
   error: z.string().optional(),
@@ -36,7 +36,9 @@ const UnsubscribeResponseSchema = z.object({
 /**
  * One-key unsubscribe for a thread: the newest received message's
  * List-Unsubscribe header first (handled in main), then an unsubscribe link
- * from the body. Reports the outcome through the notice/error toasts.
+ * from the body. Main refuses unverified senders before either, so the body
+ * link is only used for a sender Gmail verified. Reports the outcome through
+ * the notice/error toasts.
  */
 export async function unsubscribeFromThread(threadEmails: DashboardEmail[]): Promise<void> {
   const { setNotice, setError } = useAppStore.getState();
@@ -62,8 +64,11 @@ export async function unsubscribeFromThread(threadEmails: DashboardEmail[]): Pro
     case "one-click":
       setNotice(`Unsubscribed from ${sender}.`);
       return;
-    case "email":
-      setNotice(`Unsubscribe request emailed to ${response.data.to}.`);
+    case "unverified":
+      setNotice(null);
+      setError(
+        `Didn't unsubscribe: Gmail couldn't verify ${sender}. Unsubscribing could confirm your address to a spammer.`,
+      );
       return;
     case "browser":
       setNotice(`Opened ${sender}'s unsubscribe page in your browser.`);

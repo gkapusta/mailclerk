@@ -1509,15 +1509,28 @@ export class GmailClient {
     );
   }
 
-  /** Raw List-Unsubscribe headers of a message (RFC 2369 / RFC 8058). */
-  async getListUnsubscribeHeaders(
-    messageId: string,
-  ): Promise<{ listUnsubscribe: string | null; listUnsubscribePost: string | null }> {
+  /**
+   * Headers needed to unsubscribe safely: List-Unsubscribe (RFC 2369 / RFC
+   * 8058), plus From and the topmost Authentication-Results to verify the
+   * sender first. Headers come back in message order, so `find` returns the
+   * topmost one, which is the one Gmail added on receipt.
+   */
+  async getUnsubscribeHeaders(messageId: string): Promise<{
+    listUnsubscribe: string | null;
+    listUnsubscribePost: string | null;
+    from: string | null;
+    authenticationResults: string | null;
+  }> {
     const response = await this.gmail!.users.messages.get({
       userId: "me",
       id: messageId,
       format: "metadata",
-      metadataHeaders: ["List-Unsubscribe", "List-Unsubscribe-Post"],
+      metadataHeaders: [
+        "List-Unsubscribe",
+        "List-Unsubscribe-Post",
+        "From",
+        "Authentication-Results",
+      ],
     });
     const headers = response.data.payload?.headers ?? [];
     const find = (name: string) =>
@@ -1525,6 +1538,8 @@ export class GmailClient {
     return {
       listUnsubscribe: find("List-Unsubscribe"),
       listUnsubscribePost: find("List-Unsubscribe-Post"),
+      from: find("From"),
+      authenticationResults: find("Authentication-Results"),
     };
   }
 
