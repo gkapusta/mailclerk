@@ -62,7 +62,8 @@ export type RestoredDraft = {
   cc?: string[];
   bcc?: string[];
   subject?: string;
-  localDraftId?: string; // Set when editing a local_draft (compose_new_email)
+  localDraftId?: string;
+  localDraftUpdatedAt?: number;
   /** When true, skip auto-focusing the compose editor (e.g. auto-opened pre-existing drafts). */
   skipAutoFocus?: boolean;
 };

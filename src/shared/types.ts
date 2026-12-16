@@ -787,6 +787,7 @@ const PendingForwardSchema = z
     emailId: z.string(),
     accountId: z.string(),
     count: z.number().int().positive(),
+    needsConfirmation: z.boolean().optional(),
   })
   .nullable()
   .optional();

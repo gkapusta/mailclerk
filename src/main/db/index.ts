@@ -2357,9 +2357,22 @@ export function getLocalDrafts(accountId?: string): LocalDraft[] {
   return (rows as Record<string, unknown>[]).map(rowToLocalDraft);
 }
 
-export function deleteLocalDraft(draftId: string): void {
+export function getLocalDraftRevision(draftId: string): number | undefined {
+  return getDatabase()
+    .prepare("SELECT updated_at FROM local_drafts WHERE id = ?")
+    .pluck()
+    .get(draftId) as number | undefined;
+}
+
+export function deleteLocalDraft(draftId: string, expectedUpdatedAt?: number): boolean {
   const db = getDatabase();
-  db.prepare("DELETE FROM local_drafts WHERE id = ?").run(draftId);
+  const result =
+    expectedUpdatedAt === undefined
+      ? db.prepare("DELETE FROM local_drafts WHERE id = ?").run(draftId)
+      : db
+          .prepare("DELETE FROM local_drafts WHERE id = ? AND updated_at = ?")
+          .run(draftId, expectedUpdatedAt);
+  return result.changes > 0;
 }
 
 export function updateLocalDraftGmailId(draftId: string, gmailDraftId: string): void {

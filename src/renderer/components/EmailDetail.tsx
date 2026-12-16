@@ -313,8 +313,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   const setInlineReplyToEmailId = useAppStore((s) => s.setInlineReplyToEmailId);
   const [isLoadingReplyInfo, setIsLoadingReplyInfo] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState<RestoredDraft | null>(null);
-  // Only edits need to follow a switch between Reply and Reply all.
-  const inlineReplyContentRef = useRef<Snapshot | null>(null);
+  const hasInlineEdits = useRef(false);
 
   // Attachment preview modal state
   const [previewAttachment, setPreviewAttachment] = useState<{
@@ -833,7 +832,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
         if (inlineReplyInfo && !composeState.restoredDraft) {
           if (inlineComposeMode === mode && inlineReplyToEmailId === composeState.replyToEmailId) {
             closeCompose();
-            document.querySelector<HTMLElement>(".ProseMirror")?.focus();
+            scrollContainerRef.current?.querySelector<HTMLElement>(".ProseMirror")?.focus();
             return;
           }
           // Keep the editor and draft writer alive when only the recipient scope changes.
@@ -848,13 +847,15 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
               const recipients = computeReplyRecipients(source, mode, userEmail ? [userEmail] : []);
               setInlineReplyInfo({ ...inlineReplyInfo, ...recipients });
               setInlineComposeMode(mode);
+              // The editor stays mounted, so its initial autofocus won't run again.
+              scrollContainerRef.current?.querySelector<HTMLElement>(".ProseMirror")?.focus();
             } else {
               storeState.setNotice("Could not load reply recipients.");
             }
             closeCompose();
             return;
           }
-          if (inlineReplyContentRef.current) {
+          if (hasInlineEdits.current) {
             closeCompose();
             storeState.setNotice("Close this draft before composing a different message.");
             return;
@@ -888,7 +889,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
           replyEmail?.draft?.composeMode !== "forward"
         )
           restored = null;
-        inlineReplyContentRef.current = null;
+        hasInlineEdits.current = false;
         setRestoredDraft(restored);
         setInlineComposeMode(mode);
         setInlineReplyToEmailId(composeState.replyToEmailId);
@@ -1066,7 +1067,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   };
   const finishInline = (discard = false) => {
     if (discard) clearOwnedDraft();
-    inlineReplyContentRef.current = null;
+    hasInlineEdits.current = false;
     setInlineReplyInfo(null);
     setInlineComposeMode(null);
     setInlineReplyToEmailId(null);
@@ -1622,8 +1623,8 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
                     onCommit={conflict ? undefined : commitInline}
                     onClear={clearOwnedDraft}
                     onSend={handleInlineReplySent}
-                    onEdit={(data) => {
-                      inlineReplyContentRef.current = data;
+                    onEdit={(hasEdits) => {
+                      hasInlineEdits.current = hasEdits;
                     }}
                     restoredDraft={restoredDraft}
                     draftEmailId={

@@ -1115,6 +1115,7 @@ export default function App() {
           bcc: parsed.bcc,
           subject: parsed.subject,
           localDraftId: parsed.id,
+          localDraftUpdatedAt: parsed.updatedAt,
         });
         store.setViewMode("full");
       }

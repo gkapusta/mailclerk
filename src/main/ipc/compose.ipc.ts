@@ -8,6 +8,7 @@ import {
   saveLocalDraft,
   getLocalDraft,
   getLocalDrafts,
+  getLocalDraftRevision,
   deleteLocalDraft,
   updateLocalDraftGmailId,
   getEmailsByThread,
@@ -267,23 +268,29 @@ export function registerComposeIpc(): void {
     "compose:update-local-draft",
     async (
       _,
-      { draftId, updates }: { draftId: string; updates: Partial<LocalDraft> },
-    ): Promise<IpcResponse<LocalDraft>> => {
+      {
+        draftId,
+        updates,
+        expectedUpdatedAt,
+      }: { draftId: string; updates: Partial<LocalDraft>; expectedUpdatedAt?: number },
+    ): Promise<IpcResponse<LocalDraft | null>> => {
       try {
+        // A send may begin while an autosave is reading attachments. Check the
+        // revision again before writing so that save can't replace a later edit.
+        const revision = expectedUpdatedAt ?? getLocalDraftRevision(draftId);
+        const attachments = await snapshotAttachments(updates.attachments);
         const existing = getLocalDraft(draftId);
-        if (!existing) {
-          return { success: false, error: "Draft not found" };
+        if (!existing || existing.updatedAt !== revision) {
+          return { success: true, data: null };
         }
-
         const updated: LocalDraft = {
           ...existing,
           ...updates,
+          attachments: "attachments" in updates ? attachments : existing.attachments,
           id: existing.id,
           createdAt: existing.createdAt,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), existing.updatedAt + 1),
         };
-
-        updated.attachments = await snapshotAttachments(updated.attachments);
         saveLocalDraft(updated);
         return { success: true, data: updated };
       } catch (error) {
@@ -330,10 +337,12 @@ export function registerComposeIpc(): void {
   // Delete a local draft
   ipcMain.handle(
     "compose:delete-local-draft",
-    async (_, { draftId }: { draftId: string }): Promise<IpcResponse<void>> => {
+    async (
+      _,
+      { draftId, expectedUpdatedAt }: { draftId: string; expectedUpdatedAt?: number },
+    ): Promise<IpcResponse<boolean>> => {
       try {
-        deleteLocalDraft(draftId);
-        return { success: true, data: undefined };
+        return { success: true, data: deleteLocalDraft(draftId, expectedUpdatedAt) };
       } catch (error) {
         return {
           success: false,

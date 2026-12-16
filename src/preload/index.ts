@@ -108,8 +108,12 @@ const api = {
       isForward?: boolean;
     }): Promise<unknown> => ipcRenderer.invoke("compose:save-local-draft", draft),
 
-    updateLocalDraft: (draftId: string, updates: Record<string, unknown>): Promise<unknown> =>
-      ipcRenderer.invoke("compose:update-local-draft", { draftId, updates }),
+    updateLocalDraft: (
+      draftId: string,
+      updates: Record<string, unknown>,
+      expectedUpdatedAt?: number,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke("compose:update-local-draft", { draftId, updates, expectedUpdatedAt }),
 
     getLocalDraft: (draftId: string): Promise<unknown> =>
       ipcRenderer.invoke("compose:get-local-draft", { draftId }),
@@ -117,8 +121,8 @@ const api = {
     listLocalDrafts: (accountId?: string): Promise<unknown> =>
       ipcRenderer.invoke("compose:list-local-drafts", { accountId }),
 
-    deleteLocalDraft: (draftId: string): Promise<unknown> =>
-      ipcRenderer.invoke("compose:delete-local-draft", { draftId }),
+    deleteLocalDraft: (draftId: string, expectedUpdatedAt?: number): Promise<unknown> =>
+      ipcRenderer.invoke("compose:delete-local-draft", { draftId, expectedUpdatedAt }),
 
     // Gmail drafts
     saveGmailDraft: (localDraftId: string, accountId: string): Promise<unknown> =>

@@ -21,7 +21,7 @@ declare global {
         setRead: (emailId: string, accountId: string, read: boolean) => Promise<unknown>;
       };
       compose: {
-        deleteLocalDraft: (draftId: string) => Promise<unknown>;
+        deleteLocalDraft: (draftId: string, expectedUpdatedAt?: number) => Promise<unknown>;
       };
       sync: {
         now: (accountId: string) => Promise<void>;

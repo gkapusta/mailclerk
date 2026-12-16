@@ -258,10 +258,11 @@ export function useComposeForm({
   );
   const [pendingForward, setPendingForward] = useState(forwardAttachmentSource);
   const [forwardError, setForwardError] = useState(false);
-  const loadingForwardAttachments = !!pendingForward && !forwardError;
+  const confirmForward = !!pendingForward?.needsConfirmation;
+  const loadingForwardAttachments = !!pendingForward && !confirmForward && !forwardError;
 
   useEffect(() => {
-    if (!pendingForward || forwardError) return;
+    if (!pendingForward || pendingForward.needsConfirmation || forwardError) return;
     let cancelled = false;
     window.api.attachments
       .getForForward(pendingForward.emailId, pendingForward.accountId)
@@ -441,8 +442,7 @@ export function useComposeForm({
     async (archiveOnce = false) => {
       if (
         submitting.current ||
-        forwardError ||
-        loadingForwardAttachments ||
+        pendingForward ||
         (!bodyText.trim() &&
           !subject.trim() &&
           !composeAttachments.length &&
@@ -490,8 +490,7 @@ export function useComposeForm({
       }
     },
     [
-      forwardError,
-      loadingForwardAttachments,
+      pendingForward,
       bodyText,
       subject,
       to,
@@ -512,9 +511,8 @@ export function useComposeForm({
       // Scheduling before forwarded attachments finish loading would drop them.
       if (
         submitting.current ||
-        forwardError ||
+        pendingForward ||
         isScheduling ||
-        loadingForwardAttachments ||
         (!bodyText.trim() &&
           !subject.trim() &&
           !composeAttachments.length &&
@@ -556,9 +554,8 @@ export function useComposeForm({
     [
       isForward,
       replyInfo,
-      forwardError,
+      pendingForward,
       isScheduling,
-      loadingForwardAttachments,
       bodyText,
       subject,
       to,
@@ -575,8 +572,7 @@ export function useComposeForm({
     !!subject.trim() ||
     composeAttachments.length > 0 ||
     /<img\b/i.test(bodyHtml);
-  const canSend =
-    hasAnyRecipient && hasContent && !loadingForwardAttachments && !forwardError && !isScheduling;
+  const canSend = hasAnyRecipient && hasContent && !pendingForward && !isScheduling;
 
   // --- Form state snapshot ---
   const getFormState = useCallback(
@@ -635,6 +631,11 @@ export function useComposeForm({
   return {
     pendingRecipients,
     onPending,
+    hasCustomRecipients:
+      !!replyInfo &&
+      (bcc.length > 0 ||
+        to.join(",") !== replyInfo.to.map(extractBareEmail).join(",") ||
+        cc.join(",") !== replyInfo.cc.map(extractBareEmail).join(",")),
     // Address state
     to,
     setTo,
@@ -679,6 +680,9 @@ export function useComposeForm({
     composeAttachments,
     loadingForwardAttachments,
     forwardError,
+    confirmForward,
+    restoreForwardFiles: () =>
+      setPendingForward((source) => source && { ...source, needsConfirmation: false }),
     retryForward: () => setForwardError(false),
     omitForwardFiles: () => {
       setPendingForward(null);

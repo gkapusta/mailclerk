@@ -14,6 +14,8 @@ async function check<T>(response: Promise<unknown>) {
 }
 
 const pendingWrites = new Set<() => Promise<void>>();
+// A reopened editor can make changes before its debounce reaches SQLite.
+const pendingDeliveries = new Map<string, () => void>();
 const failureMessage = "Draft not saved. Retrying automatically. Check your attachments.";
 let closing = false;
 window.addEventListener("beforeunload", (event) => {
@@ -33,7 +35,14 @@ window.addEventListener("beforeunload", (event) => {
 
 // One writer per composition. An in-flight attachment read must finish before
 // a later edit or discard. Keep only the newest waiting revision.
-function draftWriter(id: string | undefined, report: (message: string) => void) {
+function draftWriter(initial: RestoredDraft | null | undefined, report: (message: string) => void) {
+  let id = initial?.localDraftId;
+  let updatedAt = initial?.localDraftUpdatedAt;
+  let superseded = false;
+  let submitting = false;
+  const retire = () => {
+    superseded = true;
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = 0;
   let running: Promise<void> | undefined;
@@ -53,7 +62,7 @@ function draftWriter(id: string | undefined, report: (message: string) => void) 
     const current = revision;
     try {
       report("Saving…");
-      await task();
+      await (superseded ? undefined : task());
       if (current === revision) {
         pending = undefined;
         pendingWrites.delete(flush);
@@ -74,6 +83,8 @@ function draftWriter(id: string | undefined, report: (message: string) => void) 
   }
 
   function enqueue(task: () => Promise<void>, immediate = false) {
+    if (superseded) return;
+    if (id && !submitting) pendingDeliveries.get(id)?.();
     clearTimeout(timer);
     revision++;
     attempts = 0;
@@ -85,24 +96,45 @@ function draftWriter(id: string | undefined, report: (message: string) => void) 
 
   async function remove() {
     if (!id) return;
-    await check(window.api.compose.deleteLocalDraft(id));
-    useAppStore.getState().removeLocalDraft(id);
+    const removed = await check<boolean>(window.api.compose.deleteLocalDraft(id, updatedAt));
+    if (removed !== false && !superseded) useAppStore.getState().removeLocalDraft(id);
     id = undefined;
+    updatedAt = undefined;
   }
 
   async function persist(data: Snapshot) {
-    const saved = await check<LocalDraft>(
-      id ? window.api.compose.updateLocalDraft(id, data) : window.api.compose.saveLocalDraft(data),
-    );
-    id = saved.id;
-    return saved;
+    const saved = id
+      ? await check<LocalDraft | null>(
+          window.api.compose.updateLocalDraft(id, data, submitting ? updatedAt : undefined),
+        )
+      : null;
+    // A late rejection must not recreate or overwrite a newer draft. If a
+    // reopened editor starts typing after cleanup, give its edits a fresh ID.
+    if (!saved && id && submitting) return null;
+    const draft = saved ?? (await check<LocalDraft>(window.api.compose.saveLocalDraft(data)));
+    id = draft.id;
+    updatedAt = draft.updatedAt;
+    return draft;
   }
 
   return {
+    beginDelivery() {
+      submitting = true;
+      const key = id;
+      if (key) {
+        pendingDeliveries.get(key)?.();
+        pendingDeliveries.set(key, retire);
+      }
+      return (finished: boolean) => {
+        if (key && pendingDeliveries.get(key) === retire) pendingDeliveries.delete(key);
+        // Keep the revision guard for cleanup queued behind an in-flight write.
+        if (!finished) submitting = false;
+      };
+    },
     save(data: Snapshot, closing: boolean, commit?: Commit) {
       enqueue(async () => {
         const saved = await persist(data);
-        if (!closing) return;
+        if (!closing || !saved || superseded) return;
         const store = useAppStore.getState();
         if (commit) {
           try {
@@ -124,6 +156,24 @@ function draftWriter(id: string | undefined, report: (message: string) => void) 
   };
 }
 
+// A late threading header or resolved sender alias is not a new edit.
+function sameContent(previous: Snapshot, data: Snapshot) {
+  return (
+    previous.accountId === data.accountId &&
+    previous.bodyHtml === data.bodyHtml &&
+    previous.bodyText === data.bodyText &&
+    previous.subject === data.subject &&
+    previous.remindAt === data.remindAt &&
+    previous.attachments === data.attachments &&
+    previous.pendingForward === data.pendingForward &&
+    previous.pendingRecipients === data.pendingRecipients &&
+    previous.to === data.to &&
+    previous.cc === data.cc &&
+    previous.bcc === data.bcc &&
+    (!previous.fromAddress || previous.fromAddress === data.fromAddress)
+  );
+}
+
 // While editing, checkpoint in SQLite without publishing every keystroke to
 // Gmail or replacing an AI suggestion. On close, promote to the thread if
 // appropriate. A crash leaves a complete editable copy in Drafts.
@@ -132,14 +182,14 @@ export function useDraftSession(
   accountId: string,
   initial?: RestoredDraft | null,
   inline?: {
-    onEdit: (snapshot: Snapshot) => void;
+    onEdit: (hasEdits: boolean) => void;
     commit?: Commit;
     clear: (delivered?: boolean) => void;
     forward: boolean;
   },
 ) {
   const [status, setStatus] = useState("");
-  const [writer] = useState(() => draftWriter(initial?.localDraftId, setStatus));
+  const [writer] = useState(() => draftWriter(initial, setStatus));
   const finished = useRef(false);
   const delivering = useRef(false);
   const mounted = useRef(true);
@@ -166,26 +216,11 @@ export function useDraftSession(
     const previous = last.current;
     last.current = data;
     if (!previous && (initial || latest.current || isEmpty(data))) return;
-    if (
-      previous &&
-      !dirty.current &&
-      previous.accountId === accountId &&
-      previous.bodyHtml === data.bodyHtml &&
-      previous.bodyText === data.bodyText &&
-      previous.subject === data.subject &&
-      previous.remindAt === data.remindAt &&
-      previous.attachments === data.attachments &&
-      previous.pendingForward === data.pendingForward &&
-      previous.pendingRecipients === data.pendingRecipients &&
-      previous.to === data.to &&
-      previous.cc === data.cc &&
-      previous.bcc === data.bcc &&
-      (!previous.fromAddress || previous.fromAddress === data.fromAddress)
-    )
-      return;
+    if (previous && !dirty.current && sameContent(previous, data)) return;
     dirty.current = true;
-    latest.current?.onEdit(data);
-    if (isEmpty(data)) {
+    const empty = isEmpty(data);
+    latest.current?.onEdit(!empty || form.hasCustomRecipients || !!data.remindAt);
+    if (empty) {
       if (previous || initial?.localDraftId) writer.discard();
       return;
     }
@@ -224,10 +259,19 @@ export function useDraftSession(
   async function deliver<T>(submit: () => Promise<T>) {
     if (finished.current || delivering.current) return;
     delivering.current = true;
+    const submitted = last.current;
+    const endDelivery = writer.beginDelivery();
     try {
       // Both form actions return a falsy value on rejection or failed validation.
       const accepted = await submit();
       if (accepted && !finished.current) {
+        if (submitted && last.current && !sameContent(submitted, last.current)) {
+          if (!mounted.current) close.current();
+          useAppStore
+            .getState()
+            .setNotice("Message queued. Your later edits are still in the draft.");
+          return;
+        }
         close.current(true);
         if (mounted.current) return accepted;
         // Don't close the user's next editor or change their current selection.
@@ -239,6 +283,7 @@ export function useDraftSession(
         close.current();
         useAppStore.getState().setNotice("Couldn’t queue message. Check Drafts and try again.");
       }
+      endDelivery(finished.current);
     }
   }
   return { status, finish, deliver };

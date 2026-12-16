@@ -19,6 +19,7 @@ export function restoreLocalDraft(draft: LocalDraft): RestoredDraft {
   } = draft;
   return {
     localDraftId: draft.id,
+    localDraftUpdatedAt: draft.updatedAt,
     pendingRecipients: draft.pendingRecipients,
     pendingForward: draft.pendingForward,
     to,

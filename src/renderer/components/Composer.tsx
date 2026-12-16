@@ -1,4 +1,3 @@
-import type { Snapshot } from "../hooks/useDraftSession";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useAppStore } from "../store";
 import DOMPurify from "dompurify";
@@ -17,6 +16,25 @@ import { draftBodyToHtml } from "../../shared/draft-utils";
 import { useFileDropZone, FileDropOverlay } from "./FileDropZone";
 
 function ForwardAttachmentsStatus({ form }: { form: ReturnType<typeof useComposeForm> }) {
+  if (form.confirmForward) {
+    return (
+      <div
+        role="group"
+        aria-label="Original attachments"
+        className="mt-2 text-sm text-gray-700 dark:text-gray-200"
+      >
+        This draft has no files. Include the original attachments?
+        <div className="mt-1 flex flex-wrap gap-3 text-blue-600 dark:text-blue-400">
+          <button type="button" className="underline" onClick={form.restoreForwardFiles}>
+            Restore attachments
+          </button>
+          <button type="button" className="underline" onClick={form.omitForwardFiles}>
+            Continue without them
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (form.loadingForwardAttachments)
     return (
       <p role="status" className="text-xs text-gray-500 mt-1">
@@ -124,7 +142,7 @@ export function InlineReply({
   onSend: (sentInfo: SentMessageInfo) => void;
   onClear: (delivered?: boolean) => void;
   onScheduled: () => void;
-  onEdit: (snapshot: Snapshot) => void;
+  onEdit: (hasEdits: boolean) => void;
   restoredDraft?: RestoredDraft | null;
   /** Email ID that owns the AI-generated draft (for refine/revert). */
   draftEmailId?: string;
@@ -180,14 +198,21 @@ export function InlineReply({
     replyInfo,
     isForward,
     replyToEmailId,
+    // Older forwards didn't distinguish an omitted attachment from a failed download.
     forwardAttachmentSource:
       isForward && restoredDraft?.pendingForward !== undefined
         ? restoredDraft.pendingForward
         : isForward &&
             replyInfo.forwardedAttachments?.length &&
-            !restoredDraft?.delivery &&
+            !restoredDraft?.delivery?.prepared &&
+            !restoredDraft?.delivery?.attachments?.length &&
             !restoredDraft?.attachments?.length
-          ? { emailId: replyToEmailId, accountId, count: replyInfo.forwardedAttachments.length }
+          ? {
+              emailId: replyToEmailId,
+              accountId,
+              count: replyInfo.forwardedAttachments.length,
+              needsConfirmation: !!restoredDraft,
+            }
           : undefined,
   });
 
