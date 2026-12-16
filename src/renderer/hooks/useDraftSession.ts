@@ -134,13 +134,15 @@ export function useDraftSession(
   inline?: {
     onEdit: (snapshot: Snapshot) => void;
     commit?: Commit;
-    clear: () => void;
+    clear: (delivered?: boolean) => void;
     forward: boolean;
   },
 ) {
   const [status, setStatus] = useState("");
   const [writer] = useState(() => draftWriter(initial?.localDraftId, setStatus));
   const finished = useRef(false);
+  const delivering = useRef(false);
+  const mounted = useRef(true);
   const last = useRef<Snapshot>();
   const dirty = useRef(false);
   function isEmpty(data: Snapshot) {
@@ -173,6 +175,7 @@ export function useDraftSession(
       previous.subject === data.subject &&
       previous.remindAt === data.remindAt &&
       previous.attachments === data.attachments &&
+      previous.pendingForward === data.pendingForward &&
       previous.pendingRecipients === data.pendingRecipients &&
       previous.to === data.to &&
       previous.cc === data.cc &&
@@ -209,8 +212,34 @@ export function useDraftSession(
   const close = useRef(finish);
   close.current = finish;
   useLayoutEffect(() => {
+    mounted.current = true;
     finished.current = false;
-    return () => close.current();
+    return () => {
+      mounted.current = false;
+      // Keep the checkpoint private until the outbox accepts or rejects the send.
+      if (!delivering.current) close.current();
+    };
   }, [writer]);
-  return { status, finish };
+
+  async function deliver<T>(submit: () => Promise<T>) {
+    if (finished.current || delivering.current) return;
+    delivering.current = true;
+    try {
+      // Both form actions return a falsy value on rejection or failed validation.
+      const accepted = await submit();
+      if (accepted && !finished.current) {
+        close.current(true);
+        if (mounted.current) return accepted;
+        // Don't close the user's next editor or change their current selection.
+        latest.current?.clear(true);
+      }
+    } finally {
+      delivering.current = false;
+      if (!mounted.current && !finished.current) {
+        close.current();
+        useAppStore.getState().setNotice("Couldn’t queue message. Check Drafts and try again.");
+      }
+    }
+  }
+  return { status, finish, deliver };
 }

@@ -2,6 +2,16 @@ import { modalOpen } from "../commands";
 import { useEffect, useRef, useCallback } from "react";
 import { useAppStore, type UndoActionItem } from "../store";
 
+// Remove the action from the queue first so sync suppression permits restoration.
+function restoreRemoved(item: UndoActionItem, failed?: UndoActionItem["emails"]) {
+  const ids = failed && new Set(failed.map((e) => e.id));
+  const restore = (emails: UndoActionItem["emails"]) =>
+    ids ? emails.filter((e) => ids.has(e.id)) : emails;
+  const store = useAppStore.getState();
+  if (item.removedInbox?.length) store.addEmails(restore(item.removedInbox));
+  if (item.removedSent?.length) store.addSentEmails(restore(item.removedSent));
+}
+
 // Map of item ID -> cancel function for keyboard shortcut access
 const cancelHandlers = new Map<string, () => void>();
 
@@ -15,7 +25,6 @@ const api = () => (window as any).api;
  */
 async function commitAction(item: UndoActionItem, removeFromQueue: () => void): Promise<void> {
   const accountId = item.accountId;
-  const { addEmails } = useAppStore.getState();
 
   switch (item.type) {
     case "archive":
@@ -63,7 +72,7 @@ async function commitAction(item: UndoActionItem, removeFromQueue: () => void): 
             result.error,
           );
           removeFromQueue();
-          addEmails(failedEmails);
+          restoreRemoved(item, failedEmails);
         }
       } catch (err: unknown) {
         console.error(
@@ -71,7 +80,7 @@ async function commitAction(item: UndoActionItem, removeFromQueue: () => void): 
           err,
         );
         removeFromQueue();
-        addEmails(item.emails);
+        restoreRemoved(item);
       }
       break;
     }
@@ -136,7 +145,6 @@ async function commitAction(item: UndoActionItem, removeFromQueue: () => void): 
 
 function UndoActionToastItem({ item }: { item: UndoActionItem }) {
   const removeUndoAction = useAppStore((s) => s.removeUndoAction);
-  const addEmails = useAppStore((s) => s.addEmails);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const executedRef = useRef(false);
   // Keep a stable ref to item for the unmount cleanup closure
@@ -165,7 +173,7 @@ function UndoActionToastItem({ item }: { item: UndoActionItem }) {
       case "trash": {
         // Remove from undo queue FIRST so addEmails suppression doesn't filter these out
         removeUndoAction(item.id);
-        addEmails(item.emails);
+        restoreRemoved(item);
         return; // already removed from queue
       }
 
@@ -216,7 +224,7 @@ function UndoActionToastItem({ item }: { item: UndoActionItem }) {
     }
 
     removeUndoAction(item.id);
-  }, [item, addEmails, removeUndoAction]);
+  }, [item, removeUndoAction]);
 
   useEffect(() => {
     cancelHandlers.set(item.id, handleUndo);

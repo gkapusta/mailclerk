@@ -819,7 +819,6 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
     ) {
       const mode = composeState.mode;
       if (mode === "reply" || mode === "reply-all" || mode === "forward") {
-        const requestId = ++composeRequestIdRef.current;
         // Read fresh values from the store snapshot rather than closures so they
         // don't need to be in the dependency array (this effect is event-driven
         // by composeState, not reactive to email/account changes).
@@ -837,23 +836,31 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
             document.querySelector<HTMLElement>(".ProseMirror")?.focus();
             return;
           }
-          // Preserve edits while switching between Reply and Reply all. A forward
-          // has different content and must never inherit the reply's addresses.
-          const editing = inlineReplyContentRef.current;
-          if (editing) {
-            if (
-              mode === "forward" ||
-              inlineComposeMode === "forward" ||
-              inlineReplyToEmailId !== composeState.replyToEmailId
-            ) {
-              closeCompose();
-              useAppStore
-                .getState()
-                .setNotice("Close this draft before composing a different message.");
-              return;
+          // Keep the editor and draft writer alive when only the recipient scope changes.
+          // Reuse the body and threading headers, including any background header fetch.
+          if (
+            inlineReplyToEmailId === composeState.replyToEmailId &&
+            mode !== "forward" &&
+            inlineComposeMode !== "forward"
+          ) {
+            const source = replyEmail ?? threadEmails.find((e) => e.id === inlineReplyToEmailId);
+            if (source) {
+              const recipients = computeReplyRecipients(source, mode, userEmail ? [userEmail] : []);
+              setInlineReplyInfo({ ...inlineReplyInfo, ...recipients });
+              setInlineComposeMode(mode);
+            } else {
+              storeState.setNotice("Could not load reply recipients.");
             }
+            closeCompose();
+            return;
+          }
+          if (inlineReplyContentRef.current) {
+            closeCompose();
+            storeState.setNotice("Close this draft before composing a different message.");
+            return;
           }
         }
+        const requestId = ++composeRequestIdRef.current;
         // Capture restored draft before closeCompose clears composeState.
         // If no explicit restoredDraft, check if the email already has a saved draft to restore.
         let restored = composeState.restoredDraft ?? null;
@@ -873,7 +880,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
         }
         // An explicit reply-to-sender must never inherit a reply-all CC list.
         if (restored && !composeState.restoredDraft && mode === "reply") {
-          restored = { ...restored, to: undefined, cc: [], bcc: [] };
+          restored = { ...restored, to: undefined, cc: [], bcc: [], pendingRecipients: undefined };
         }
         if (
           !composeState.restoredDraft &&
@@ -881,22 +888,6 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
           replyEmail?.draft?.composeMode !== "forward"
         )
           restored = null;
-        const editing = inlineReplyContentRef.current;
-        if (
-          !composeState.restoredDraft &&
-          inlineReplyInfo &&
-          editing &&
-          inlineReplyToEmailId === composeState.replyToEmailId &&
-          mode !== "forward" &&
-          inlineComposeMode !== "forward"
-        ) {
-          restored = {
-            bodyHtml: editing.bodyHtml,
-            bodyText: editing.bodyText ?? "",
-            attachments: editing.attachments,
-            from: editing.fromAddress,
-          };
-        }
         inlineReplyContentRef.current = null;
         setRestoredDraft(restored);
         setInlineComposeMode(mode);
@@ -1057,9 +1048,15 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   const owner = threadEmails.find((email) => email.id === inlineReplyToEmailId);
   const conflict =
     !!owner?.draft && (owner.draft.composeMode === "forward") !== (inlineComposeMode === "forward");
-  const clearOwnedDraft = () => {
+  const clearOwnedDraft = (delivered = false) => {
     if (!owner?.draft || conflict) return;
+    const state = useAppStore.getState();
+    const current =
+      state.emails.find((e) => e.id === owner.id) ??
+      state.sentEmails.find((e) => e.id === owner.id);
+    if (current?.draft?.createdAt !== owner.draft.createdAt) return;
     updateEmail(owner.id, { draft: undefined });
+    if (delivered && owner.draft.status === "pending") return;
     void window.api.drafts
       .save(owner.id, "")
       .then((result: IpcResponse<void>) => {
@@ -1101,6 +1098,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
     const rich = {
       bodyHtml,
       attachments,
+      pendingForward: data.pendingForward,
       from,
       subject,
       to,
@@ -1614,7 +1612,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
                 currentUserEmail &&
                 inlineComposeMode && (
                   <InlineReply
-                    key={`${inlineComposeMode}-${inlineReplyToEmailId}`}
+                    key={`${inlineComposeMode === "forward" ? "forward" : "reply"}-${inlineReplyToEmailId}`}
                     replyInfo={inlineReplyInfo}
                     accountId={threadAccountId}
                     accountEmail={currentUserEmail}

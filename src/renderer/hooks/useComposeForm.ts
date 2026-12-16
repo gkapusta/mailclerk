@@ -59,6 +59,7 @@ export interface ComposeSendOptions {
 }
 
 export interface UseComposeFormOptions {
+  composeMode?: "reply" | "reply-all" | "forward";
   initialPending?: RestoredDraft["pendingRecipients"];
   restoredDelivery?: RestoredDraft["delivery"];
   accountId: string;
@@ -75,7 +76,7 @@ export interface UseComposeFormOptions {
   /** Original message for choosing a send-as identity. */
   replyToEmailId?: string;
   /** Source for auto-loading forwarded attachments */
-  forwardAttachmentSource?: { emailId: string; accountId: string };
+  forwardAttachmentSource?: Snapshot["pendingForward"];
 }
 
 export function useComposeForm({
@@ -91,6 +92,7 @@ export function useComposeForm({
   replyToEmailId,
   forwardAttachmentSource,
   initialPending,
+  composeMode,
   restoredDelivery,
 }: UseComposeFormOptions) {
   // --- Address state ---
@@ -108,6 +110,18 @@ export function useComposeForm({
   const [showCcBcc, setShowCcBcc] = useState(
     !!initialPending?.cc || !!initialPending?.bcc || initialCc.length > 0 || initialBcc.length > 0,
   );
+
+  // Reset addresses before rendering any children or checkpointing a changed mode.
+  const [previousMode, setPreviousMode] = useState(composeMode);
+  if (previousMode !== composeMode && replyInfo) {
+    setPreviousMode(composeMode);
+    setTo(replyInfo.to.map(extractBareEmail));
+    const copied = composeMode === "reply-all" ? replyInfo.cc.map(extractBareEmail) : [];
+    setCc(copied);
+    setBcc([]);
+    setPending(undefined);
+    setShowCcBcc(copied.length > 0);
+  }
 
   // Auto-expand CC/BCC if they get populated (e.g., async draft restoration)
   useEffect(() => {
@@ -242,27 +256,19 @@ export function useComposeForm({
         size: file.size ?? 0,
       })) ?? [],
   );
+  const [pendingForward, setPendingForward] = useState(forwardAttachmentSource);
   const [forwardError, setForwardError] = useState(false);
-  const [loadingForwardAttachments, setLoadingForwardAttachments] = useState(
-    !!forwardAttachmentSource && !restoredDelivery,
-  );
+  const loadingForwardAttachments = !!pendingForward && !forwardError;
 
-  // Auto-load forwarded attachments
   useEffect(() => {
-    if (!forwardAttachmentSource || restoredDelivery) return;
+    if (!pendingForward || forwardError) return;
     let cancelled = false;
-    setForwardError(false);
-    setLoadingForwardAttachments(true);
     window.api.attachments
-      .getForForward(forwardAttachmentSource.emailId, forwardAttachmentSource.accountId)
+      .getForForward(pendingForward.emailId, pendingForward.accountId)
       .then(
         (result: IpcResponse<Array<{ filename: string; mimeType: string; content: string }>>) => {
           if (cancelled) return;
-          if (
-            !result.success ||
-            !result.data ||
-            result.data.length !== (replyInfo?.forwardedAttachments?.length ?? 0)
-          )
+          if (!result.success || !result.data || result.data.length !== pendingForward.count)
             throw Error("Forward failed");
           const forwarded = result.data.map((att, i) => ({
             id: `fwd-${i}-${att.filename}`,
@@ -272,21 +278,16 @@ export function useComposeForm({
             content: att.content,
           }));
           setComposeAttachments((prev) => [...forwarded, ...prev]);
+          setPendingForward(null);
         },
       )
       .catch(() => {
-        if (!cancelled) {
-          setForwardError(true);
-          setError("Attachments could not be loaded. Reopen this forward to retry.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingForwardAttachments(false);
+        if (!cancelled) setForwardError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [forwardAttachmentSource?.emailId, forwardAttachmentSource?.accountId]);
+  }, [pendingForward, forwardError]);
 
   const addLocalFiles = useCallback(
     (files: Array<{ filename: string; content: string; mimeType: string; size: number }>) => {
@@ -596,6 +597,7 @@ export function useComposeForm({
       quotedBody: replyInfo?.quotedBody ?? restoredDelivery?.quotedBody,
       pendingRecipients,
       attachments: composeAttachments,
+      pendingForward,
       fromAddress: from,
       to,
       cc,
@@ -612,6 +614,7 @@ export function useComposeForm({
       bodyHtml,
       bodyText,
       composeAttachments,
+      pendingForward,
       from,
       pendingRecipients,
       accountId,
@@ -676,6 +679,11 @@ export function useComposeForm({
     composeAttachments,
     loadingForwardAttachments,
     forwardError,
+    retryForward: () => setForwardError(false),
+    omitForwardFiles: () => {
+      setPendingForward(null);
+      setForwardError(false);
+    },
     handlePickFiles,
     handleDropFiles,
     handleRemoveAttachment,

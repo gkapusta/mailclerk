@@ -16,15 +16,24 @@ import type { DashboardEmail } from "../../shared/types";
 // (e.g. user just optimistically archived them then selected, or a race
 // removed them) are logged and skipped — better than silently dropping the
 // user's action.
-function groupSelectedByAccount(): Map<string, { threadIds: string[]; emails: DashboardEmail[] }> {
+function groupSelectedByAccount(
+  includeSent = false,
+): Map<string, { threadIds: string[]; emails: DashboardEmail[] }> {
   const { selectedThreadIds, emails, sentEmails } = useAppStore.getState();
   const result = new Map<string, { threadIds: string[]; emails: DashboardEmail[] }>();
   for (const threadId of selectedThreadIds) {
     // Search inbox first, then sent — covers both __sent__ split selections
     // and normal inbox selections.
-    let threadEmails = emails.filter((e) => e.threadId === threadId);
-    if (threadEmails.length === 0) {
-      threadEmails = sentEmails.filter((e) => e.threadId === threadId);
+    const threadEmails = emails.filter((e) => e.threadId === threadId);
+    if (includeSent || threadEmails.length === 0) {
+      const account = threadEmails[0]?.accountId;
+      const seen = new Set(threadEmails.map((e) => e.id));
+      threadEmails.push(
+        ...sentEmails.filter(
+          (e) =>
+            e.threadId === threadId && (!account || e.accountId === account) && !seen.has(e.id),
+        ),
+      );
     }
     if (threadEmails.length === 0) {
       console.warn(
@@ -48,16 +57,12 @@ function groupSelectedByAccount(): Map<string, { threadIds: string[]; emails: Da
 }
 
 export function batchArchive() {
-  const { selectedThreadIds, removeEmails, clearSelectedThreads, addUndoAction } =
-    useAppStore.getState();
+  const { selectedThreadIds, clearSelectedThreads, addUndoAction } = useAppStore.getState();
   if (selectedThreadIds.size === 0) return;
 
   const grouped = groupSelectedByAccount();
   if (grouped.size === 0) return;
 
-  // Optimistic UI: remove every selected email up front.
-  const allEmailIds = Array.from(grouped.values()).flatMap((g) => g.emails.map((e) => e.id));
-  removeEmails(allEmailIds);
   clearSelectedThreads();
 
   // One undo entry per account so the per-account undo IPC stays correct.
@@ -76,15 +81,12 @@ export function batchArchive() {
 }
 
 export function batchTrash() {
-  const { selectedThreadIds, removeEmails, clearSelectedThreads, addUndoAction } =
-    useAppStore.getState();
+  const { selectedThreadIds, clearSelectedThreads, addUndoAction } = useAppStore.getState();
   if (selectedThreadIds.size === 0) return;
 
-  const grouped = groupSelectedByAccount();
+  const grouped = groupSelectedByAccount(true);
   if (grouped.size === 0) return;
 
-  const allEmailIds = Array.from(grouped.values()).flatMap((g) => g.emails.map((e) => e.id));
-  removeEmails(allEmailIds);
   clearSelectedThreads();
 
   let i = 0;

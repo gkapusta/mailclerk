@@ -780,7 +780,18 @@ export type SendMessageResult = {
 };
 
 export type PendingRecipients = Partial<Record<"to" | "cc" | "bcc", string>>;
+// A source means the original files are still required. Null records completion
+// or an explicit removal, even when the saved attachment list is empty.
+const PendingForwardSchema = z
+  .object({
+    emailId: z.string(),
+    accountId: z.string(),
+    count: z.number().int().positive(),
+  })
+  .nullable()
+  .optional();
 export type DraftContent = {
+  pendingForward?: z.infer<typeof PendingForwardSchema>;
   recipientNames?: Record<string, string>;
   remindAt?: number;
   pendingRecipients?: PendingRecipients;
@@ -795,6 +806,7 @@ export type DraftContent = {
 
 // Local draft stored in SQLite
 export const LocalDraftSchema = z.object({
+  pendingForward: PendingForwardSchema,
   id: z.string(),
   accountId: z.string(),
   attachments: z

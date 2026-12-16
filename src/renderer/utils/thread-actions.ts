@@ -35,16 +35,18 @@ export function actOnThread(action: "archive" | "trash" | "advance", threads: Em
   if (action !== "advance" && s.activeSearchQuery)
     for (const emailId of ids) s.removeSearchResult(emailId);
   if (action !== "advance") {
-    s.removeEmailsAndAdvance(ids, next?.threadId ?? null, next?.latestEmail.id ?? null);
-    s.addUndoAction({
-      id: action + "-" + id + "-" + Date.now(),
-      type: action,
-      threadCount: 1,
-      accountId,
-      emails,
-      scheduledAt: Date.now(),
-      delayMs: 5000,
-    });
+    s.addUndoAction(
+      {
+        id: action + "-" + id + "-" + Date.now(),
+        type: action,
+        threadCount: 1,
+        accountId,
+        emails,
+        scheduledAt: Date.now(),
+        delayMs: 5000,
+      },
+      { threadId: next?.threadId ?? null, emailId: next?.latestEmail.id ?? null },
+    );
   } else {
     useAppStore.setState({
       selectedEmailId: next?.latestEmail.id ?? null,

@@ -352,6 +352,9 @@ export function registerComposeIpc(): void {
     ): Promise<IpcResponse<{ gmailDraftId: string }>> => {
       try {
         const draft = getLocalDraft(localDraftId);
+        if (draft?.pendingForward) {
+          return { success: false, error: "Resolve forwarded attachments before syncing." };
+        }
         if (!draft) {
           return { success: false, error: "Local draft not found" };
         }

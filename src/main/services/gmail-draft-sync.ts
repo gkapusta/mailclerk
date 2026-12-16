@@ -159,6 +159,11 @@ export function saveDraftAndSync(
         ...(composeMode !== undefined ? { composeMode } : {}),
       }
     : undefined;
+  if (rich?.pendingForward) {
+    // Keep an incomplete forward local until its original files are available.
+    saveDraft(emailId, body, status, oldGmailDraftId, { ...draftOptions, rich });
+    return;
+  }
   saveDraft(emailId, body, status, undefined, { ...draftOptions, rich });
 
   // Re-read from DB to catch COALESCE-preserved values (e.g. on refine/edit

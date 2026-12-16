@@ -16,6 +16,27 @@ import { CrossAccountFromSelector } from "./CrossAccountFromSelector";
 import { draftBodyToHtml } from "../../shared/draft-utils";
 import { useFileDropZone, FileDropOverlay } from "./FileDropZone";
 
+function ForwardAttachmentsStatus({ form }: { form: ReturnType<typeof useComposeForm> }) {
+  if (form.loadingForwardAttachments)
+    return (
+      <p role="status" className="text-xs text-gray-500 mt-1">
+        Loading forwarded attachments…
+      </p>
+    );
+  if (!form.forwardError) return null;
+  return (
+    <div role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+      Couldn’t load the original attachments.
+      <button type="button" className="ml-2 underline" onClick={form.retryForward}>
+        Retry
+      </button>
+      <button type="button" className="ml-2 underline" onClick={form.omitForwardFiles}>
+        Remove original attachments
+      </button>
+    </div>
+  );
+}
+
 function recipientsReady(root: HTMLElement | null, setError: (error: string) => void) {
   const unfinished = Array.from(
     root?.querySelectorAll<HTMLInputElement>("input[data-recipient]") ?? [],
@@ -101,7 +122,7 @@ export function InlineReply({
   composeMode: "reply" | "reply-all" | "forward";
   replyToEmailId: string;
   onSend: (sentInfo: SentMessageInfo) => void;
-  onClear: () => void;
+  onClear: (delivered?: boolean) => void;
   onScheduled: () => void;
   onEdit: (snapshot: Snapshot) => void;
   restoredDraft?: RestoredDraft | null;
@@ -127,6 +148,7 @@ export function InlineReply({
 
   const form = useComposeForm({
     accountId,
+    composeMode,
     initialPending: restoredDraft?.pendingRecipients,
     restoredDelivery:
       restoredDraft?.delivery ??
@@ -159,9 +181,14 @@ export function InlineReply({
     isForward,
     replyToEmailId,
     forwardAttachmentSource:
-      isForward && replyInfo.forwardedAttachments?.length
-        ? { emailId: replyToEmailId, accountId }
-        : undefined,
+      isForward && restoredDraft?.pendingForward !== undefined
+        ? restoredDraft.pendingForward
+        : isForward &&
+            replyInfo.forwardedAttachments?.length &&
+            !restoredDraft?.delivery &&
+            !restoredDraft?.attachments?.length
+          ? { emailId: replyToEmailId, accountId, count: replyInfo.forwardedAttachments.length }
+          : undefined,
   });
 
   const session = useDraftSession(form, accountId, restoredDraft, {
@@ -315,6 +342,7 @@ export function InlineReply({
     // Clear any pre-refine snapshot — otherwise the "Revert" button would
     // silently replace the freshly regenerated body with the old pre-refine one.
     setPreRefineContent(null);
+    if (externalDraft.composeMode && externalDraft.composeMode !== composeMode) return;
     if (externalDraft.to && JSON.stringify(externalDraft.to) !== JSON.stringify(form.to)) {
       form.setTo(externalDraft.to);
     }
@@ -440,9 +468,8 @@ export function InlineReply({
       }
       if (!recipientsReady(containerRef.current, form.setError)) return;
       if (!form.canSend || form.isSending) return;
-      const response = await form.send(archiveOnce);
+      const response = await session.deliver(() => form.send(archiveOnce));
       if (response?.success && response.data) {
-        session.finish(true);
         onSend({
           id: "pending-" + response.data.id,
           archive: !isForward && (archiveOnce || useAppStore.getState().sendAndArchive),
@@ -475,9 +502,8 @@ export function InlineReply({
         return;
       }
       if (!recipientsReady(containerRef.current, form.setError)) return;
-      const success = await form.scheduleSend(scheduledAt);
+      const success = await session.deliver(() => form.scheduleSend(scheduledAt));
       if (success) {
-        session.finish(true);
         onScheduled();
       }
     },
@@ -605,6 +631,7 @@ export function InlineReply({
             <div className="flex items-center">
               <div className="flex-1 min-w-0">
                 <AddressInput
+                  key={composeMode}
                   label="To"
                   value={form.to}
                   onChange={form.setTo}
@@ -644,6 +671,7 @@ export function InlineReply({
             {form.showCcBcc && (
               <div>
                 <AddressInput
+                  key={composeMode}
                   label="Cc"
                   value={form.cc}
                   onChange={form.setCc}
@@ -659,6 +687,7 @@ export function InlineReply({
                   onChipDragStart={handleRecipientDragStart}
                 />
                 <AddressInput
+                  key={composeMode}
                   label="Bcc"
                   value={form.bcc}
                   onChange={form.setBcc}
@@ -697,11 +726,7 @@ export function InlineReply({
           recipientEmail={form.to[0]}
         />
         {/* Attachments */}
-        {form.loadingForwardAttachments && (
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-            Loading forwarded attachments...
-          </p>
-        )}
+        <ForwardAttachmentsStatus form={form} />
         <ComposeAttachmentList
           attachments={form.composeAttachments}
           onRemove={form.handleRemoveAttachment}
@@ -992,6 +1017,7 @@ export function NewEmailCompose({
     accountId,
     initialPending: initialDraft?.pendingRecipients,
     restoredDelivery: initialDraft?.delivery,
+    forwardAttachmentSource: initialDraft?.pendingForward,
     initialTo: initialDraft?.to ?? [],
     initialCc: initialDraft?.cc ?? [],
     initialBcc: initialDraft?.bcc ?? [],
@@ -1054,9 +1080,8 @@ export function NewEmailCompose({
       if (!recipientsReady(containerRef.current, form.setError)) return;
       if (!form.canSend || form.isSending) return;
 
-      const result = await form.send(archiveOnce);
+      const result = await session.deliver(() => form.send(archiveOnce));
       if (result?.success) {
-        session.finish(true);
         onSend(accountId);
       }
     },
@@ -1070,9 +1095,8 @@ export function NewEmailCompose({
         return;
       }
       if (!recipientsReady(containerRef.current, form.setError)) return;
-      const success = await form.scheduleSend(scheduledAt);
+      const success = await session.deliver(() => form.scheduleSend(scheduledAt));
       if (success) {
-        session.finish(true);
         onSend(accountId);
       }
     },
@@ -1288,6 +1312,7 @@ export function NewEmailCompose({
           </div>
 
           {/* Attachments */}
+          <ForwardAttachmentsStatus form={form} />
           <ComposeAttachmentList
             attachments={form.composeAttachments}
             onRemove={form.handleRemoveAttachment}

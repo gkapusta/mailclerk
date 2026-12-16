@@ -2304,6 +2304,7 @@ export function saveLocalDraft(draft: LocalDraft): void {
       references: draft.references,
       prepared: draft.prepared,
       pendingRecipients: draft.pendingRecipients,
+      pendingForward: draft.pendingForward,
       remindAt: draft.remindAt,
       archiveThreadId: draft.archiveThreadId,
       recipientNames: draft.recipientNames,

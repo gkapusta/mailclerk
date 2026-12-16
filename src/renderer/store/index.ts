@@ -49,6 +49,7 @@ export type SettingsTab =
 
 // Draft content for undo-send restoration or local draft editing
 export type RestoredDraft = {
+  pendingForward?: LocalDraft["pendingForward"];
   pendingRecipients?: LocalDraft["pendingRecipients"];
   recipientNames?: Record<string, string>;
   remindAt?: number;
@@ -164,6 +165,9 @@ export type UndoActionItem = {
   emails: DashboardEmail[];
   scheduledAt: number;
   delayMs: number;
+  // Preserve actual mailbox membership, including messages present in both lists.
+  removedInbox?: DashboardEmail[];
+  removedSent?: DashboardEmail[];
   // For label-based actions (mark-unread, star, unstar):
   // Previous labels per email ID for restoration on undo
   previousLabels?: Record<string, string[]>;
@@ -332,12 +336,6 @@ export interface AppState {
   replaceSentEmailsForAccount: (accountId: string, emails: DashboardEmail[]) => void;
   addEmails: (emails: DashboardEmail[]) => void;
   removeEmails: (emailIds: string[]) => void;
-  /** Atomically remove emails and update selection in one render — prevents flicker during archive/trash. */
-  removeEmailsAndAdvance: (
-    emailIds: string[],
-    nextThreadId: string | null,
-    nextEmailId: string | null,
-  ) => void;
   setSelectedEmailId: (id: string | null) => void;
   setSelectedThreadId: (id: string | null) => void;
   setFocusedThreadEmailId: (id: string | null) => void;
@@ -473,7 +471,10 @@ export interface AppState {
   setSendAndArchive: (enabled: boolean) => void;
 
   // Undo archive/delete actions
-  addUndoAction: (item: UndoActionItem) => void;
+  addUndoAction: (
+    item: UndoActionItem,
+    advance?: { threadId: string | null; emailId: string | null },
+  ) => void;
   removeUndoAction: (id: string) => void;
 
   // Auth actions
@@ -558,6 +559,19 @@ function clearedSearchState(
     failedSearchPages: {},
     remoteSearchLoadingMore: false,
   };
+}
+
+function excludePendingTrash(emails: DashboardEmail[], queue: UndoActionItem[]) {
+  const hidden = new Map<string, Set<string>>();
+  for (const item of queue) {
+    if (item.type !== "trash") continue;
+    const ids = hidden.get(item.accountId) ?? new Set<string>();
+    for (const email of item.emails) ids.add(email.id);
+    hidden.set(item.accountId, ids);
+  }
+  return hidden.size
+    ? emails.filter((e) => !e.accountId || !hidden.get(e.accountId)?.has(e.id))
+    : emails;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -783,7 +797,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   replaceSentEmailsForAccount: (accountId, emails) =>
     set((state) => {
-      const sentEmails = reconcileAccountEmails(state.sentEmails, accountId, emails);
+      const sentEmails = reconcileAccountEmails(
+        state.sentEmails,
+        accountId,
+        excludePendingTrash(emails, state.undoActionQueue),
+      );
       return sentEmails === state.sentEmails ? state : { sentEmails };
     }),
   addEmails: (newEmails) => {
@@ -830,7 +848,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const emails = state.emails.filter((e) => !idsToRemove.has(e.id));
       // If removing the currently selected email while in full view, reset to
       // split so the user isn't stuck on a blank detail pane. The explicit
-      // removeEmailsAndAdvance path handles its own selection, but direct
+      // undo queue handles its own selection, but direct
       // removeEmails callers (e.g. UndoSendToast undo) may not.
       if (
         state.viewMode === "full" &&
@@ -846,15 +864,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
       return { emails };
-    }),
-  removeEmailsAndAdvance: (emailIds, nextThreadId, nextEmailId) =>
-    set((state) => {
-      const idsToRemove = new Set(emailIds);
-      return {
-        emails: state.emails.filter((e) => !idsToRemove.has(e.id)),
-        selectedThreadId: nextThreadId,
-        selectedEmailId: nextEmailId,
-      };
     }),
   setSelectedEmailId: (id) => set({ selectedEmailId: id }),
   setSelectedThreadId: (id) =>
@@ -1418,8 +1427,33 @@ export const useAppStore = create<AppState>((set, get) => ({
   // instead of stacking separate toasts. The timer resets on each merge so
   // you get 5s after the last action. Different types (e.g. archive then
   // trash) or different accounts remain separate items.
-  addUndoAction: (item) =>
+  addUndoAction: (action, advance) =>
     set((state) => {
+      const item = { ...action };
+      const changes: Partial<AppState> = {};
+      if (item.type === "trash" || item.type === "archive") {
+        const ids = new Set(item.emails.map((e) => e.id));
+        const affected = (e: DashboardEmail) => e.accountId === item.accountId && ids.has(e.id);
+        item.removedInbox = state.emails.filter(affected);
+        changes.emails = state.emails.filter((e) => !affected(e));
+        if (item.type === "trash") {
+          item.removedSent = state.sentEmails.filter(affected);
+          changes.sentEmails = state.sentEmails.filter((e) => !affected(e));
+        }
+        if (advance) {
+          changes.selectedThreadId = advance.threadId;
+          changes.selectedEmailId = advance.emailId;
+        } else if (
+          state.viewMode === "full" &&
+          state.composeState?.mode !== "new" &&
+          state.selectedEmailId &&
+          ids.has(state.selectedEmailId)
+        ) {
+          changes.viewMode = "split";
+          changes.selectedThreadId = null;
+          changes.selectedEmailId = null;
+        }
+      }
       const existing = state.undoActionQueue.find(
         (i) =>
           i.type === item.type &&
@@ -1432,6 +1466,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         const merged: UndoActionItem = {
           ...existing,
           emails: [...existing.emails, ...item.emails],
+          removedInbox: [...(existing.removedInbox ?? []), ...(item.removedInbox ?? [])],
+          removedSent: [...(existing.removedSent ?? []), ...(item.removedSent ?? [])],
           threadCount: existing.threadCount + item.threadCount,
           scheduledAt: Date.now(),
           previousLabels:
@@ -1444,10 +1480,11 @@ export const useAppStore = create<AppState>((set, get) => ({
               : undefined,
         };
         return {
+          ...changes,
           undoActionQueue: state.undoActionQueue.map((i) => (i.id === existing.id ? merged : i)),
         };
       }
-      return { undoActionQueue: [...state.undoActionQueue, item] };
+      return { ...changes, undoActionQueue: [...state.undoActionQueue, item] };
     }),
   removeUndoAction: (id) =>
     set((state) => ({ undoActionQueue: state.undoActionQueue.filter((i) => i.id !== id) })),
@@ -1789,11 +1826,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedDraftId: (id) => set({ selectedDraftId: id }),
 
   // Sent emails actions
-  setSentEmails: (emails) => set({ sentEmails: emails }),
+  setSentEmails: (emails) =>
+    set((state) => ({ sentEmails: excludePendingTrash(emails, state.undoActionQueue) })),
   addSentEmails: (newEmails) =>
     set((state) => {
       const existingIds = new Set(state.sentEmails.map((e) => e.id));
-      const uniqueNew = newEmails.filter((e) => !existingIds.has(e.id));
+      const uniqueNew = excludePendingTrash(newEmails, state.undoActionQueue).filter(
+        (e) => !existingIds.has(e.id),
+      );
       if (uniqueNew.length === 0) return state;
       return { sentEmails: [...uniqueNew, ...state.sentEmails] };
     }),
