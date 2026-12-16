@@ -34,13 +34,15 @@ export function ScheduleSendButton({ onSchedule, disabled, className }: Schedule
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         setIsOpen(false);
         setShowCustom(false);
       }
     };
     if (isOpen) {
-      document.addEventListener("keydown", handleKey);
-      return () => document.removeEventListener("keydown", handleKey);
+      document.addEventListener("keydown", handleKey, true);
+      return () => document.removeEventListener("keydown", handleKey, true);
     }
   }, [isOpen]);
 

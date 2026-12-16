@@ -39,7 +39,23 @@ async function getNotifyFn(): Promise<(emailId: string) => void> {
 
 type PrefetchStatus = "idle" | "running" | "error";
 
-const SUMMARY_WARM_LIMIT = 50;
+const SUMMARY_WARM_LIMIT = 15;
+function eligibleDraft(email: DashboardEmail, config = getConfig()) {
+  const c = email.analysis?.classification;
+  if (
+    config.autoDraft?.enabled === false ||
+    !email.analysis?.needsReply ||
+    c?.shouldDraft === false ||
+    c?.route === "other"
+  )
+    return false;
+  if (c?.labels.some((l) => ["cold_outreach", "newsletter"].includes(l))) return false;
+  return (
+    config.draftScope === "eligible" ||
+    c?.replySource === "user" ||
+    (c?.shouldDraft === true && c.confident === true)
+  );
+}
 
 // The background drafter may research an email and decide no reply is worth
 // writing (the EA suffix even tells it to). That is wrong when the user asked
@@ -186,6 +202,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
   async queueEmails(emailIds: string[]): Promise<void> {
     log.info(`[Prefetch] Queueing ${emailIds.length} emails for prefetch`);
 
+    const config = getConfig();
     for (const emailId of emailIds) {
       // First, queue analysis if not already analyzed
       const email = getEmail(emailId);
@@ -194,14 +211,14 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       // Skip sent emails - they don't need reply analysis
       if (email.labelIds?.includes("SENT")) continue;
 
-      if (!email.analysis && !this.processedAnalysis.has(emailId)) {
+      if (config.backgroundAnalysis && !email.analysis && !this.processedAnalysis.has(emailId)) {
         this.queue.push({
           emailId,
           type: "analysis",
           priority: 0, // Analysis first
         });
       }
-      if (!this.processedSummary.has(emailId)) {
+      if (config.summaryMode === "long" && !this.processedSummary.has(emailId)) {
         this.queue.push({ emailId, type: "summary", priority: 6 });
       }
     }
@@ -215,6 +232,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
    * Only prefetches for priority (needs-reply) emails.
    */
   queueSenderProfiles(emails: DashboardEmail[]): void {
+    if (!getConfig().enableSenderLookup) return;
     for (const email of emails) {
       if (!email.analysis?.needsReply) continue;
 
@@ -268,7 +286,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       `[PERF] processAllPending getInboxEmails took ${(performance.now() - tGetEmails).toFixed(1)}ms, returned ${inboxEmails.length} emails (cache=${usedCache})`,
     );
 
-    const unanalyzed = inboxEmails.filter((e) => !e.analysis);
+    const unanalyzed = config.backgroundAnalysis ? inboxEmails.filter((e) => !e.analysis) : [];
 
     // Queue analysis for unanalyzed emails
     if (unanalyzed.length > 0) {
@@ -283,7 +301,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     const uncategorized = inboxEmails.filter(
       (e) => e.analysis && !e.analysis.classification && !this.processedClassify.has(e.id),
     );
-    if (uncategorized.length > 0) {
+    if (config.backgroundAnalysis && uncategorized.length > 0) {
       log.info(`[Prefetch] Queueing ${uncategorized.length} inbox emails for categorization`);
       for (const e of uncategorized) {
         this.queue.push({ emailId: e.id, type: "classify", priority: 5 });
@@ -295,14 +313,14 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // is instant; older threads are summarized on demand when opened.
     const latestByThread = new Map<string, DashboardEmail>();
     for (const e of inboxEmails) {
-      const current = latestByThread.get(e.threadId);
-      if (!current || Date.parse(e.date) > Date.parse(current.date))
-        latestByThread.set(e.threadId, e);
+      const key = e.accountId + ":" + e.threadId;
+      const current = latestByThread.get(key);
+      if (!current || Date.parse(e.date) > Date.parse(current.date)) latestByThread.set(key, e);
     }
     const summaryTargets = [...latestByThread.values()]
       .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
       .slice(0, SUMMARY_WARM_LIMIT)
-      .filter((e) => !this.processedSummary.has(e.id));
+      .filter((e) => config.summaryMode === "long" && !this.processedSummary.has(e.id));
     for (const e of summaryTargets) {
       this.queue.push({ emailId: e.id, type: "summary", priority: 6 });
     }
@@ -314,9 +332,10 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // with reason "Pre-existing email before app setup") are bulk-marked old
     // emails and still benefit from a sender profile when the user opens them,
     // but we deprioritise them behind real inbox traffic.
-    if (config.enableSenderLookup ?? true) {
+    if (config.enableSenderLookup ?? false) {
       const needsSenderProfile = inboxEmails.filter((e) => {
-        if (!e.analysis) return false; // Not analyzed yet
+        if (!e.analysis?.needsReply || e.analysis.classification?.shouldDraft === false)
+          return false;
         const senderEmail = this.extractSenderEmail(e.from);
         if (this.processedSenderProfiles.has(senderEmail)) return false;
         return true;
@@ -371,16 +390,17 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     const newestReceivedPerThread = new Map<string, DashboardEmail>();
     for (const e of inboxEmails) {
       if (e.labelIds?.includes("SENT")) continue;
-      const current = newestReceivedPerThread.get(e.threadId);
+      const key = e.accountId + ":" + e.threadId;
+      const current = newestReceivedPerThread.get(key);
       if (!current || Date.parse(e.date) > Date.parse(current.date)) {
-        newestReceivedPerThread.set(e.threadId, e);
+        newestReceivedPerThread.set(key, e);
       }
     }
     const candidateEmails = skipAgentDrafts
       ? []
       : [...newestReceivedPerThread.values()].filter(
           (e) =>
-            e.analysis?.needsReply &&
+            eligibleDraft(e, config) &&
             !this.processedDrafts.has(e.id) &&
             !this.queue.some((t) => t.type === "agent-draft" && t.emailId === e.id) &&
             !this.agentDraftItems.has(e.id) &&
@@ -608,7 +628,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
   }
 
   private async processClassify(emailId: string): Promise<void> {
-    if (this.processedClassify.has(emailId)) return;
+    if (!getConfig().backgroundAnalysis || this.processedClassify.has(emailId)) return;
     this.processedClassify.add(emailId);
     const email = getEmail(emailId);
     if (!email?.analysis || email.analysis.classification) return;
@@ -633,13 +653,16 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       email.accountId,
     );
     if (!classification) return;
+    if (getEmail(emailId)?.analysis?.classification) return;
+    if (email.analysis.needsReply)
+      classification.labels = classification.labels.filter((l) => l !== "fyi");
     setClassification(emailId, classification);
     const notify = await getNotifyFn();
     notify(emailId);
   }
 
   private async processAnalysis(emailId: string): Promise<void> {
-    if (this.processedAnalysis.has(emailId)) return;
+    if (!getConfig().backgroundAnalysis || this.processedAnalysis.has(emailId)) return;
 
     const email = getEmail(emailId);
     if (!email) {
@@ -651,7 +674,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     if (email.analysis) {
       this.processedAnalysis.add(emailId);
       const config = getConfig();
-      if (config.enableSenderLookup ?? true) {
+      if (config.enableSenderLookup && email.analysis.needsReply) {
         const queuePriority = email.analysis.needsReply ? 10 : 30;
         log.info(
           `[Prefetch] Email ${emailId} already analyzed, queueing sender-profile (priority=${queuePriority})`,
@@ -675,6 +698,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         subject: email.subject,
         from: email.from,
         to: email.to,
+        cc: email.cc,
         date: email.date,
         body: email.body ?? "",
         snippet: email.snippet,
@@ -688,6 +712,8 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       const userEmail = account?.email;
 
       const result = await analyzer.analyze(emailForAnalysis, userEmail, email.accountId);
+      // A user correction or manual analysis may have completed during the model call.
+      if (getEmail(emailId)?.analysis || !getConfig().backgroundAnalysis) return;
       saveAnalysis(emailId, result.needs_reply, result.reason, result.classification);
       this.processedAnalysis.add(emailId);
       this.processedCounts.analysis++;
@@ -704,7 +730,11 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
 
       // Queue sender profile for the email. Priority (needs-reply) emails run
       // before other emails; deduplicate by sender to avoid redundant API calls.
-      if (config.enableSenderLookup ?? true) {
+      if (
+        config.enableSenderLookup &&
+        result.needs_reply &&
+        result.classification?.shouldDraft !== false
+      ) {
         const senderEmail = this.extractSenderEmail(email.from);
 
         if (!this.processedSenderProfiles.has(senderEmail)) {
@@ -738,7 +768,8 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
         // Deduplicate by thread: only queue the most recent email per thread,
         // since the agent drafting system operates on the whole thread.
         const autoDraftConfig = config.autoDraft;
-        const autoDraftAllowed = autoDraftConfig?.enabled !== false;
+        const autoDraftAllowed =
+          autoDraftConfig?.enabled !== false && eligibleDraft(getEmail(emailId) ?? email);
         if (
           autoDraftAllowed &&
           !this.processedDrafts.has(emailId) &&
@@ -754,30 +785,11 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       }
     } catch (error) {
       log.error({ err: error }, `[Prefetch] Failed to analyze ${emailId}`);
-
-      // Still queue sender-profile even when analysis fails.
-      // Extension enrichments (e.g. third-party services) don't depend on
-      // the Anthropic API, so they can run independently of analysis.
-      const config = getConfig();
-      if (config.enableSenderLookup ?? true) {
-        const senderEmail = this.extractSenderEmail(email.from);
-        if (!this.processedSenderProfiles.has(senderEmail)) {
-          if (this.pendingSenderLookups.has(senderEmail)) {
-            this.pendingSenderLookups.get(senderEmail)!.push(emailId);
-          } else {
-            this.pendingSenderLookups.set(senderEmail, [emailId]);
-            this.queue.push({
-              emailId,
-              type: "sender-profile",
-              priority: 50, // Lower priority than analyzed emails
-            });
-          }
-        }
-      }
     }
   }
 
   private async processSenderProfile(emailId: string): Promise<void> {
+    if (!getConfig().enableSenderLookup || !getEmail(emailId)?.analysis?.needsReply) return;
     // All sender lookups are now handled by the extension system
     // This just triggers the extension enrichment which does the actual lookup
     await this.processExtensionEnrichment(emailId);
@@ -959,7 +971,12 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
     // Skip if analysis says no reply needed — unless this was force-queued
     // (e.g., stale draft cleaned up due to third-party reply in the thread).
     const isForceQueued = this.forceQueuedDrafts.has(emailId);
-    if (!isForceQueued && !email.analysis?.needsReply) {
+    if (
+      getConfig().autoDraft?.enabled === false ||
+      email.analysis?.classification?.shouldDraft === false ||
+      !this.threadAwaitsDraft(email) ||
+      (!isForceQueued && !eligibleDraft(email))
+    ) {
       this.processedDrafts.add(emailId);
       this.markAgentDraftDone(emailId, "completed");
       return;
@@ -1003,6 +1020,26 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
       // Track which taskId is active for this email so we can detect superseded tasks
       this.activeAgentTaskIds.set(emailId, taskId);
 
+      const needsTools =
+        (config.agentDrafterPrompt && config.agentDrafterPrompt !== DEFAULT_AGENT_DRAFTER_PROMPT) ||
+        config.ea?.enabled ||
+        email.attachments?.length ||
+        email.analysis?.classification?.labels.some((l) =>
+          ["calendar", "action_required"].includes(l),
+        ) ||
+        /calendar|availability|schedule|meeting|confirm a time/i.test(
+          email.subject + " " + email.snippet,
+        );
+      if (!isForceQueued && !needsTools) {
+        const { generateDraftForEmail } = await import("./draft-pipeline");
+        await generateDraftForEmail({ emailId, accountId: email.accountId, background: true });
+        (await getNotifyFn())(emailId);
+        this.processedDrafts.add(emailId);
+        this.processedCounts.draft++;
+        this.markAgentDraftDone(emailId, "completed");
+        this.activeAgentTaskIds.delete(emailId);
+        return;
+      }
       const providerId = getBackgroundAgentProviderId();
       log.info(`[Prefetch] Agent draft for ${emailId} using provider ${providerId}`);
 
@@ -1233,7 +1270,7 @@ When you see emails in a thread where ${eaName} is coordinating scheduling with 
   private threadAwaitsDraft(email: DashboardEmail): boolean {
     const date = Date.parse(email.date);
     return !getEmailsByThread(email.threadId, email.accountId).some(
-      (e) => e.draft || (!e.labelIds?.includes("SENT") && Date.parse(e.date) > date),
+      (e) => e.draft || Date.parse(e.date) > date,
     );
   }
 

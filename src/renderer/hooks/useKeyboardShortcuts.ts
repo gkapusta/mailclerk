@@ -1,3 +1,7 @@
+import { actOnThread } from "../utils/thread-actions";
+import { restoreLocalDraft } from "../utils/restore-draft";
+import { replyCommands, sidebarCommand, modalOpen } from "../commands";
+import { isWorkView } from "../utils/inbox-views";
 import { useEffect, useRef } from "react";
 import { useAppStore, useSplitFilteredThreads } from "../store";
 import { batchArchive, batchTrash, batchMarkUnread, batchToggleStar } from "./useBatchActions";
@@ -40,6 +44,7 @@ function isInputFocused(): boolean {
   return (
     tagName === "input" ||
     tagName === "textarea" ||
+    tagName === "select" ||
     active.getAttribute("contenteditable") === "true" ||
     active.classList.contains("ProseMirror")
   );
@@ -47,9 +52,14 @@ function isInputFocused(): boolean {
 
 // Read current keyboard mode directly from store (no closure dependency)
 function getKeyboardMode(): KeyboardMode {
-  const { composeState, isSearchOpen, isCommandPaletteOpen, isAgentPaletteOpen } =
-    useAppStore.getState();
-  if (composeState?.isOpen) return "compose";
+  const {
+    composeState,
+    isInlineReplyOpen,
+    isSearchOpen,
+    isCommandPaletteOpen,
+    isAgentPaletteOpen,
+  } = useAppStore.getState();
+  if (composeState?.isOpen || isInlineReplyOpen) return "compose";
   if (isSearchOpen || isCommandPaletteOpen || isAgentPaletteOpen) return "search";
   return "normal";
 }
@@ -128,16 +138,47 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         openSearch,
         closeSearch,
         setShowSettings,
-        removeEmailsAndAdvance,
+
         updateEmail,
         setViewMode,
         addEmails,
-        removeSearchResult,
+
         clearActiveSearch,
         addUndoAction,
         markThreadAsRead,
       } = state;
 
+      if (e.defaultPrevented || e.isComposing || state.showSnoozeMenu) return;
+      if ((e.metaKey || e.ctrlKey) && !showSettings && !document.querySelector("dialog[open]")) {
+        if (e.key === "k" || e.key === "j") {
+          e.preventDefault();
+          if (e.key === "k") state.openCommandPalette();
+          else state.setAgentPaletteOpen(true);
+          return;
+        }
+        if (e.key === "l" && !modalOpen()) {
+          const refine = document.querySelector<HTMLInputElement>("[data-refine]");
+          if (refine) {
+            e.preventDefault();
+            refine.focus();
+            return;
+          }
+        }
+      }
+      if (modalOpen()) return;
+      if (showSettings) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setShowSettings(false);
+        }
+        return;
+      }
+      if (
+        e.key === "Enter" &&
+        e.target instanceof HTMLElement &&
+        e.target.closest("button,select,a")
+      )
+        return;
       const mode = getKeyboardMode();
       const currentThreads = threadsRef.current;
       // In drafts view, scope all thread operations to visible draft threads
@@ -188,11 +229,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           closeSearch();
           return;
         }
-        if (showSettings) {
-          e.preventDefault();
-          setShowSettings(false);
-          return;
-        }
         // Clear multi-select before other escape actions
         if (state.selectedThreadIds.size > 0) {
           e.preventDefault();
@@ -229,18 +265,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         }
       }
 
-      // Cmd+J/K shortcuts work in ALL modes — even compose and search
-      if ((e.metaKey || e.ctrlKey) && e.key === "j") {
-        e.preventDefault();
-        state.setAgentPaletteOpen(true);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        state.openCommandPalette();
-        return;
-      }
-
       // Cmd+F (macOS) / Ctrl+F (Linux) for find-in-page
       // Don't intercept Ctrl+F on macOS — it's Emacs cursor-forward in text inputs
       const isMac = navigator.platform.startsWith("Mac");
@@ -250,10 +274,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         return;
       }
 
-      // In compose mode, only handle Cmd+Enter for send — except when the
-      // editor isn't focused (e.g. auto-opened draft without focus), where
-      // Enter should focus the editor and "b" should switch sidebar tabs.
-      if (mode === "compose" && isInputFocused()) {
+      // An unfocused inline suggestion must leave thread navigation available.
+      if (mode === "compose" && (isInputFocused() || state.composeState?.mode === "new")) {
         return;
       }
 
@@ -337,7 +359,12 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           return;
         }
 
-        if (isGmail) {
+        {
+          if (e.key === "b") {
+            e.preventDefault();
+            document.getElementById("open-briefing")?.click();
+            return;
+          }
           if (e.key === "d") {
             // g d → go to drafts (Gmail)
             e.preventDefault();
@@ -358,7 +385,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
             return;
           }
 
-          if (e.key === "s") {
+          if (e.key === "s" || e.key === "h") {
             // g s → go to snoozed. In Gmail this goes to Starred, but this app
             // doesn't have a dedicated Starred view — Snoozed is the closest match.
             e.preventDefault();
@@ -415,7 +442,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
               : undefined;
             if (currentSplit) {
               draftsForNav = accountDrafts.filter((d) => draftMatchesSplit(d, currentSplit));
-            } else if (currentSplitId === "__other__") {
+            } else if (isWorkView(currentSplitId) || currentSplitId === "__other__") {
               draftsForNav = [];
             } else {
               draftsForNav = accountDrafts;
@@ -486,143 +513,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           setSelectedEmailId(thread.latestEmail.id);
           setSelectedThreadId(thread.threadId);
         }
-      };
-
-      // --- Helper: get thread emails, falling back to search results if not in global store ---
-      const getThreadEmails = (threadId: string) => {
-        const storeEmails = emails.filter((item) => item.threadId === threadId);
-        if (storeEmails.length > 0) return storeEmails;
-        // Fallback: thread may only exist in search results, not yet in the global store
-        const searchThread = getSearchThreads().find((t) => t.threadId === threadId);
-        return searchThread?.emails ?? [];
-      };
-
-      // --- Helper: archive selected thread (all messages) ---
-      const archiveSelected = () => {
-        if (!selectedEmailId || !selectedThreadId) return;
-
-        // Collect ALL emails in the thread for optimistic removal
-        const threadEmails = getThreadEmails(selectedThreadId);
-        const threadEmailIds = threadEmails.map((item) => item.id);
-        // Per-thread account — works in single-account and unified inbox modes.
-        const threadAccountId = threadEmails[0]?.accountId ?? currentAccountId;
-        if (!threadAccountId) return;
-
-        // Atomically remove + advance in one render to prevent flicker
-        if (activeSearchQuery) {
-          const searchThreadsList = getSearchThreads();
-          const currentIndex = searchThreadsList.findIndex((t) => t.threadId === selectedThreadId);
-          for (const emailId of threadEmailIds) {
-            removeSearchResult(emailId);
-          }
-          const remaining = searchThreadsList.filter((t) => t.threadId !== selectedThreadId);
-          if (remaining.length > 0) {
-            const nextIndex = Math.min(currentIndex, remaining.length - 1);
-            const next = remaining[nextIndex];
-            addEmails(next.emails);
-            if (viewMode === "full") markThreadAsRead(next.threadId);
-            removeEmailsAndAdvance(threadEmailIds, next.threadId, next.latestEmail.id);
-          } else {
-            removeEmailsAndAdvance(threadEmailIds, null, null);
-          }
-          if (viewMode === "full") {
-            setViewMode("split");
-          }
-        } else {
-          const currentIndex = visibleThreads.findIndex((t) => t.threadId === selectedThreadId);
-          if (currentIndex >= 0 && visibleThreads.length > 1) {
-            const nextIndex = Math.min(currentIndex, visibleThreads.length - 2);
-            const nextThread = visibleThreads.filter((t) => t.threadId !== selectedThreadId)[
-              nextIndex
-            ];
-            if (viewMode === "full" && nextThread) markThreadAsRead(nextThread.threadId);
-            removeEmailsAndAdvance(
-              threadEmailIds,
-              nextThread?.threadId ?? null,
-              nextThread?.latestEmail.id ?? null,
-            );
-          } else {
-            removeEmailsAndAdvance(threadEmailIds, null, null);
-            if (viewMode === "full") {
-              setViewMode("split");
-            }
-          }
-        }
-
-        // Queue with undo support
-        addUndoAction({
-          id: `archive-${selectedThreadId}-${Date.now()}`,
-          type: "archive",
-          threadCount: 1,
-          accountId: threadAccountId,
-          emails: [...threadEmails],
-          scheduledAt: Date.now(),
-          delayMs: 5000,
-        });
-        // Tracks intent — user may still undo within 5 s
-      };
-
-      // --- Helper: trash selected thread ---
-      const trashSelected = () => {
-        if (!selectedEmailId || !selectedThreadId) return;
-
-        const threadEmails = getThreadEmails(selectedThreadId);
-        const threadEmailIds = threadEmails.map((item) => item.id);
-        const threadAccountId = threadEmails[0]?.accountId ?? currentAccountId;
-        if (!threadAccountId) return;
-
-        // Atomically remove + advance in one render to prevent flicker
-        if (activeSearchQuery) {
-          const searchThreadsList = getSearchThreads();
-          const currentIndex = searchThreadsList.findIndex((t) => t.threadId === selectedThreadId);
-          for (const emailId of threadEmailIds) {
-            removeSearchResult(emailId);
-          }
-          const remaining = searchThreadsList.filter((t) => t.threadId !== selectedThreadId);
-          if (remaining.length > 0) {
-            const nextIndex = Math.min(currentIndex, remaining.length - 1);
-            const next = remaining[nextIndex];
-            addEmails(next.emails);
-            if (viewMode === "full") markThreadAsRead(next.threadId);
-            removeEmailsAndAdvance(threadEmailIds, next.threadId, next.latestEmail.id);
-          } else {
-            removeEmailsAndAdvance(threadEmailIds, null, null);
-          }
-          if (viewMode === "full") {
-            setViewMode("split");
-          }
-        } else {
-          const currentIndex = visibleThreads.findIndex((t) => t.threadId === selectedThreadId);
-          if (currentIndex >= 0 && visibleThreads.length > 1) {
-            const nextIndex = Math.min(currentIndex, visibleThreads.length - 2);
-            const nextThread = visibleThreads.filter((t) => t.threadId !== selectedThreadId)[
-              nextIndex
-            ];
-            if (viewMode === "full" && nextThread) markThreadAsRead(nextThread.threadId);
-            removeEmailsAndAdvance(
-              threadEmailIds,
-              nextThread?.threadId ?? null,
-              nextThread?.latestEmail.id ?? null,
-            );
-          } else {
-            removeEmailsAndAdvance(threadEmailIds, null, null);
-            if (viewMode === "full") {
-              setViewMode("split");
-            }
-          }
-        }
-
-        // Queue with undo support
-        addUndoAction({
-          id: `trash-${selectedThreadId}-${Date.now()}`,
-          type: "trash",
-          threadCount: 1,
-          accountId: threadAccountId,
-          emails: [...threadEmails],
-          scheduledAt: Date.now(),
-          delayMs: 5000,
-        });
-        // Tracks intent — user may still undo within 5 s
       };
 
       // --- Helper: mark selected thread as unread ---
@@ -723,52 +613,18 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         return;
       }
 
-      // --- Helper: get ordered split IDs matching visible SplitTabs ---
-      // Uses "__all__" sentinel for the All tab (currentSplitId === null).
-      // Only includes __drafts__ / __snoozed__ when they have content (matching
-      // SplitTabs.tsx conditional rendering). __sent__ is excluded because it's
-      // a separate view that hides the tab bar entirely.
+      // Cycle exactly the rendered sections, including pinned and conditional views.
       const ALL_SENTINEL = "__all__";
-      const getOrderedSplitIds = (): string[] => {
-        const ids: string[] = ["__important__", "__other__"];
-        // Custom splits sorted by order. In unified ("All Inboxes") mode
-        // include EVERY account's custom splits — SplitTabs renders them all
-        // so this keyboard cycle must match, or backtick/tilde would skip
-        // tabs that are visibly present.
-        const visibleSplits =
-          currentAccountId === null
-            ? state.splits
-            : state.splits.filter((s) => s.accountId === currentAccountId);
-        const customSplits = [...visibleSplits].sort((a, b) => a.order - b.order);
-        for (const s of customSplits) ids.push(s.id);
-        // Conditional virtual tabs (only when visible in SplitTabs)
-        const hasLocalDrafts = state.localDrafts.some(
-          (d) => !currentAccountId || d.accountId === currentAccountId,
+      const getOrderedSplitIds = () =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>("[data-inbox-view]"),
+          (el) => el.dataset.inboxView!,
         );
-        const hasAiDrafts = state.emails.some(
-          (e) =>
-            e.draft &&
-            e.draft.body &&
-            (!currentAccountId || e.accountId === currentAccountId) &&
-            (e.labelIds?.includes("INBOX") ?? true) &&
-            !state.snoozedThreadIds.has(e.threadId),
-        );
-        if (hasLocalDrafts || hasAiDrafts) ids.push("__drafts__");
-        // Only include snoozed when there are snoozed threads with loaded email data
-        // for the current account (matches SplitTabs.tsx snoozedCount from useThreadedEmails)
-        const hasSnoozed = state.emails.some(
-          (e) =>
-            state.snoozedThreadIds.has(e.threadId) &&
-            (!currentAccountId || e.accountId === currentAccountId),
-        );
-        if (hasSnoozed) ids.push("__snoozed__");
-        ids.push(ALL_SENTINEL);
-        return ids;
-      };
 
       // --- Helper: navigate to next/prev split tab ---
       const cycleSplit = (direction: "next" | "prev") => {
         const ids = getOrderedSplitIds();
+        if (!ids.length) return;
         const currentIdx = ids.indexOf(currentSplitId ?? ALL_SENTINEL);
         const step = direction === "next" ? 1 : -1;
         const nextIdx = (currentIdx + step + ids.length) % ids.length;
@@ -828,6 +684,18 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           }
           break;
 
+        case "Tab":
+          if (
+            !isGmail &&
+            viewMode === "split" &&
+            !activeSearchQuery &&
+            !e.altKey &&
+            !(e.target instanceof Element && e.target.closest("button,a,select,[tabindex='0']"))
+          ) {
+            e.preventDefault();
+            cycleSplit(e.shiftKey ? "prev" : "next");
+          }
+          break;
         // ` / ~ : cycle through inbox split tabs (Gmail only)
         case "`":
           if (isGmail) {
@@ -862,15 +730,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
             const draft = localDrafts.find((d) => d.id === selectedDraftId);
             if (draft) {
               e.preventDefault();
-              openCompose("new", undefined, {
-                bodyHtml: draft.bodyHtml,
-                bodyText: draft.bodyText ?? "",
-                to: draft.to,
-                cc: draft.cc,
-                bcc: draft.bcc,
-                subject: draft.subject,
-                localDraftId: draft.id,
-              });
+              openCompose("new", undefined, restoreLocalDraft(draft));
               setViewMode("full");
             }
           } else if (viewMode === "full" && selectedEmailId) {
@@ -901,27 +761,21 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           setViewMode("full");
           break;
 
-        case "r":
+        case replyCommands.single.key:
         case "R": {
           // In full view, prefer the focused email within the thread
           const replyTarget = (viewMode === "full" && focusedThreadEmailId) || selectedEmailId;
           if (replyTarget) {
             e.preventDefault();
-            if (e.shiftKey) {
-              // Shift+R: reply (single recipient)
-              openCompose("reply", replyTarget);
-            } else {
-              // r: reply all (matches existing behavior)
-              openCompose("reply-all", replyTarget);
-            }
+            openCompose("reply", replyTarget);
           }
           break;
         }
 
-        // Gmail: "a" for reply-all (Gmail only)
-        case "a":
+        // Reply all is explicit in both profiles.
+        case replyCommands.all.key:
         case "A": {
-          if (isGmail && e.key === "a" && !e.shiftKey) {
+          if (e.key === "a" && !e.shiftKey) {
             const replyAllTarget = (viewMode === "full" && focusedThreadEmailId) || selectedEmailId;
             if (replyAllTarget) {
               e.preventDefault();
@@ -952,7 +806,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
             batchArchive();
           } else if (selectedEmailId) {
             e.preventDefault();
-            archiveSelected();
+            actOnThread("archive", visibleThreads);
           }
           break;
 
@@ -970,7 +824,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
             batchTrash();
           } else if (selectedEmailId) {
             e.preventDefault();
-            trashSelected();
+            actOnThread("trash", visibleThreads);
           }
           break;
 
@@ -1003,12 +857,12 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           }
           break;
 
-        // Star — batch-aware; single-thread star is Gmail only
+        // Star — batch-aware
         case "s":
           if (isMultiSelect) {
             e.preventDefault();
             batchToggleStar();
-          } else if (isGmail && selectedThreadId) {
+          } else if (selectedThreadId) {
             e.preventDefault();
             const threadEmails = emails.filter((item) => item.threadId === selectedThreadId);
             if (threadEmails.length === 0) break;
@@ -1091,14 +945,19 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           break;
 
         // Switch sidebar tab
+        case sidebarCommand.key:
+          e.preventDefault();
+          useAppStore.setState({ sidebarHidden: !state.sidebarHidden });
+          break;
         case "b":
           e.preventDefault();
-          state.cycleSidebarTab();
+          if (state.sidebarHidden) useAppStore.setState({ sidebarHidden: false });
+          else state.cycleSidebarTab();
           break;
 
-        // z: undo last action (Gmail only — no modifier needed)
+        // z: undo last action
         case "z":
-          if (isGmail && !e.shiftKey) {
+          if (!e.shiftKey) {
             e.preventDefault();
             // Trigger the same undo mechanism as Cmd+Z in UndoActionToast
             window.dispatchEvent(
@@ -1175,6 +1034,7 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: "j / ↓", description: "Move down" },
       { key: "k / ↑", description: "Move up" },
       { key: isGmail ? "o / Enter" : "Enter", description: "Open conversation" },
+      { key: sidebarCommand.key, description: sidebarCommand.label },
       { key: "Escape", description: "Back / Deselect" },
       ...(isGmail
         ? [
@@ -1185,14 +1045,11 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: "g i", description: "Go to inbox" },
       { key: "g g", description: "Go to top" },
       { key: "G", description: "Go to bottom" },
-      ...(isGmail
-        ? [
-            { key: "g d", description: "Go to drafts" },
-            { key: "g t", description: "Go to sent" },
-            { key: "g s", description: "Go to snoozed (starred in Gmail)" },
-            { key: "` / ~", description: "Next / previous section" },
-          ]
-        : []),
+      { key: "g b", description: "Open daily briefing" },
+      { key: "g d", description: "Go to drafts" },
+      { key: "g t", description: "Go to sent" },
+      { key: "g s", description: "Go to snoozed (starred in Gmail)" },
+      { key: isGmail ? "` / ~" : "Tab / ⇧Tab", description: "Next / previous section" },
     ],
     actions: [
       { key: isGmail ? "e / y" : "e", description: "Archive" },
@@ -1202,21 +1059,19 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       ...(isGmail ? [{ key: "Shift+I", description: "Mark as read" }] : []),
       { key: "s", description: "Star / unstar" },
       { key: "h", description: "Snooze" },
-      ...(isGmail
-        ? [
-            { key: "z", description: "Undo last action" },
-            { key: "Shift+N", description: "Refresh" },
-          ]
-        : []),
+      { key: "z", description: "Undo last action" },
+      ...(isGmail ? [{ key: "Shift+N", description: "Refresh" }] : []),
       { key: "x", description: "Select / deselect thread" },
       { key: "Shift+J/K", description: "Extend selection down/up" },
       { key: "Cmd+A", description: "Select all threads" },
     ],
     compose: [
       { key: "c", description: "Compose new email" },
-      { key: isGmail ? "r / a" : "r", description: "Reply all" },
-      { key: "R", description: "Reply (single)" },
+      { key: replyCommands.all.key, description: replyCommands.all.label },
+      { key: replyCommands.single.key, description: replyCommands.single.label },
       { key: "f", description: "Forward" },
+      { key: "⌘⇧Enter", description: "Send and archive" },
+      { key: "⌘L", description: "Refine draft" },
     ],
     search: [
       { key: "/", description: "Open search" },

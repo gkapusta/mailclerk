@@ -6,7 +6,7 @@
  * e.g. `"Cronin, Brian" <brian@ex.com>, Jane <jane@ex.com>`
  *   → [`"Cronin, Brian" <brian@ex.com>`, `Jane <jane@ex.com>`]
  */
-export function splitAddressList(header: string): string[] {
+export function splitAddressList(header: string, pasted = false): string[] {
   let inQuote = false;
   let angleBracketDepth = 0;
   let commentDepth = 0;
@@ -34,7 +34,12 @@ export function splitAddressList(header: string): string[] {
     } else if (!inQuote && commentDepth === 0 && ch === ">" && angleBracketDepth > 0) {
       angleBracketDepth--;
       current += ch;
-    } else if (!inQuote && angleBracketDepth === 0 && commentDepth === 0 && ch === ",") {
+    } else if (
+      !inQuote &&
+      angleBracketDepth === 0 &&
+      commentDepth === 0 &&
+      (ch === "," || (pasted && /[;\r\n]/.test(ch)))
+    ) {
       if (current.trim()) result.push(current.trim());
       current = "";
     } else {

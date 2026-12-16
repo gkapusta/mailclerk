@@ -70,6 +70,8 @@ export function useExtensionPanels(
   // Update ref when email changes
   useEffect(() => {
     currentEmailIdRef.current = email?.id ?? null;
+    setEnrichments(new Map());
+    setLoadingPanels(new Set());
   }, [email?.id]);
 
   // Load available panels on mount and when extensions change

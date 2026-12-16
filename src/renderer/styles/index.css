@@ -235,3 +235,19 @@
 .agent-markdown th {
   @apply bg-gray-50 dark:bg-gray-800 font-medium;
 }
+
+/* Make keyboard focus distinct from the current mail cursor and checked rows. */
+button:focus-visible, a:focus-visible, select:focus-visible, input[type="checkbox"]:focus-visible {
+  outline: 2px solid #4285ef;
+  outline-offset: -2px;
+}
+nav[aria-label="Mailboxes"]::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
+
+dialog[open] { margin:auto; position:fixed; inset:0; max-width:calc(100vw - 2rem); }
+[role="dialog"] input:focus, #briefing button:focus-visible {
+  outline: 2px solid rgb(59 130 246 / 42%); outline-offset: -2px; border-radius: .375rem;
+}
+[data-preset][aria-current="true"] { box-shadow:inset 3px 0 #3b82f6; background-color:rgb(59 130 246 / .12); }

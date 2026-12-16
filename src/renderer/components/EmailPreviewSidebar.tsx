@@ -89,6 +89,7 @@ const TAB_LABELS: Record<SidebarTab, string> = {
 export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
   const emails = useAppStore((s) => s.emails);
   const selectedEmailId = useAppStore((s) => s.selectedEmailId);
+  const sidebarHidden = useAppStore((s) => s.sidebarHidden);
   const selectedDraftId = useAppStore((s) => s.selectedDraftId);
   const focusedThreadEmailId = useAppStore((s) => s.focusedThreadEmailId);
   const sidebarTab = useAppStore((s) => s.sidebarTab);
@@ -178,7 +179,10 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
     focusedEmail && !focusedEmail.labelIds?.includes("SENT") ? focusedEmail : latestReceivedEmail;
 
   // Get extension panels (all scopes)
-  const { panels: extensionPanels } = useExtensionPanels(contextEmail, threadEmails);
+  const { panels: extensionPanels } = useExtensionPanels(
+    sidebarHidden ? null : contextEmail,
+    threadEmails,
+  );
 
   // Split panels by scope
   const senderPanels = extensionPanels.filter((p) => (p.panelInfo.scope ?? "sender") === "sender");
@@ -291,6 +295,7 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
   }, [selectedEmailIdForTrace, selectedEmailAgentTaskId, hasAgentTask, replayAgentTrace]);
 
   // No email selected — show agent panel if a draft or global task is active, otherwise empty state
+  if (sidebarHidden) return null;
   if (!selectedEmail || !latestEmail) {
     if (agentTaskKey && hasAgentTask) {
       return (
@@ -299,34 +304,10 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
         </div>
       );
     }
-    // Draft is selected but no agent task yet — show prompt hint
-    if (selectedDraftId) {
-      return (
-        <div className="w-80 bg-gray-50 dark:bg-gray-800/50 border-l border-gray-200 dark:border-gray-700 flex items-center justify-center">
-          <div className="text-center px-6">
-            <p className="text-gray-400 dark:text-gray-500 text-sm">Draft selected</p>
-            <p className="text-gray-300 dark:text-gray-500 text-xs mt-1">
-              Press{" "}
-              <kbd className="px-1 py-0.5 bg-gray-200 dark:bg-gray-700 rounded text-gray-600 dark:text-gray-400 font-mono text-xs">
-                Cmd+J
-              </kbd>{" "}
-              to ask agent about this draft
-            </p>
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className="w-80 bg-gray-50 dark:bg-gray-800/50 border-l border-gray-200 dark:border-gray-700 flex items-center justify-center">
-        <div className="text-center px-6">
-          <p className="text-gray-600 dark:text-gray-400 text-sm">Select an email to see details</p>
-          <p className="text-gray-500 dark:text-gray-400 text-xs mt-1">
-            Use j/k to navigate, Cmd+J for agent
-          </p>
-        </div>
-      </div>
-    );
+    return null;
   }
+  if (!hasAgentTask && !hasPersistedTrace && !senderPanels.length && !emailPanels.length)
+    return null;
 
   // Select email based on current tab scope.
   // When an individual thread email is focused, use that for both tabs.
@@ -334,11 +315,6 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
     sidebarTab === "sender"
       ? contextEmail || latestEmail
       : focusedEmail || selectedEmail || latestEmail;
-
-  const senderSource = contextEmail || latestEmail;
-  const senderMatch = senderSource.from.match(/^([^<]+)/);
-  const senderName = senderMatch ? senderMatch[1].trim() : senderSource.from;
-  const senderEmail = senderSource.from.match(/<([^>]+)>/)?.[1] || senderSource.from;
 
   const activePanels = sidebarTab === "sender" ? senderPanels : emailPanels;
 
@@ -380,7 +356,10 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
       {displayAgentKey && (
         <div
           className="flex-1 flex flex-col overflow-hidden"
-          style={{ display: sidebarTab === "agent" ? undefined : "none" }}
+          style={{
+            display:
+              sidebarTab === "agent" && (hasAgentTask || hasPersistedTrace) ? undefined : "none",
+          }}
         >
           {displayHasAgentTask ? (
             <AgentTabContent emailId={displayAgentKey} />
@@ -397,36 +376,14 @@ export const EmailPreviewSidebar = memo(function EmailPreviewSidebar() {
         </div>
       )}
 
+      {sidebarTab === "agent" && !hasAgentTask && !hasPersistedTrace && (
+        <p className="p-5 text-sm text-gray-500">No agent activity for this conversation.</p>
+      )}
       {/* Sender / email panels */}
       <div
         className="flex-1 flex flex-col overflow-hidden"
         style={{ display: sidebarTab !== "agent" ? undefined : "none" }}
       >
-        {/* Sender header — only in sender tab */}
-        {sidebarTab === "sender" && (
-          <div className="p-4 border-b border-gray-100 dark:border-gray-700/50 flex-shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-blue-600 dark:text-blue-400 font-semibold text-lg flex-shrink-0">
-                {senderName.charAt(0).toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p
-                  data-testid="sidebar-sender-name"
-                  className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate"
-                >
-                  {senderName}
-                </p>
-                <p
-                  data-testid="sidebar-sender-email"
-                  className="text-xs text-gray-500 dark:text-gray-400 truncate"
-                >
-                  {senderEmail}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Extension panels for active tab */}
         <div className="flex-1 overflow-y-auto">
           {activePanels.length > 0 ? (

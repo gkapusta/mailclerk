@@ -1,3 +1,4 @@
+import { recoverDraft } from "../services/recover-draft";
 import { ipcMain, BrowserWindow } from "electron";
 import { outboxService } from "../services/outbox-service";
 import { networkMonitor } from "../services/network-monitor";
@@ -42,6 +43,14 @@ export function registerOutboxIpc(): void {
     if (window) {
       window.webContents.send("outbox:auth-required", data);
     }
+  });
+
+  ipcMain.handle("outbox:edit", (_, id: string) => {
+    const row = outboxService.getItem(id);
+    if (!row || row.status !== "failed") throw Error("Message is no longer available for editing");
+    return recoverDraft(row, () => {
+      if (!outboxService.remove(id)) throw Error("Message changed");
+    });
   });
 
   // Get outbox stats
@@ -107,6 +116,14 @@ export function registerOutboxIpc(): void {
       }
     },
   );
+
+  // Return the accepted bytes in the same turn as cancellation, even if a source file moved.
+  ipcMain.handle("outbox:undo", (_, id: string) => {
+    const row = outboxService.getItem(id);
+    if (!row || row.status !== "pending" || row.errorMessage || !outboxService.remove(id))
+      return { success: false };
+    return { success: true, data: { attachments: row.attachments } };
+  });
 
   // Remove/cancel a queued message
   ipcMain.handle(

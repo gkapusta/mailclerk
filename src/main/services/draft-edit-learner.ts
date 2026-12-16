@@ -10,7 +10,7 @@
  * Key invariant: draft memories never enter the prompt. Only promoted memories do.
  */
 import { randomUUID } from "crypto";
-import { createMessage } from "./llm-service";
+import { createMessage, countOutcome } from "./llm-service";
 import { getFeatureModelConfig } from "../ipc/settings.ipc";
 import {
   getThreadDraftBody,
@@ -635,6 +635,7 @@ export async function learnFromDraftEdit(params: {
   accountId: string;
   sentBodyHtml: string;
   sentBodyText?: string;
+  learn?: boolean;
 }): Promise<DraftEditLearnResult | null> {
   const { threadId, accountId, sentBodyHtml } = params;
   log.info(`[DraftEditLearner] Called for thread ${threadId}`);
@@ -658,7 +659,9 @@ export async function learnFromDraftEdit(params: {
   const sentPlainText = htmlToPlainText(strippedHtml);
 
   // 3. Check if the edit is meaningful
-  if (!areMeaningfullyDifferent(originalDraft, sentPlainText)) {
+  const changed = areMeaningfullyDifferent(originalDraft, sentPlainText);
+  countOutcome(changed ? "draftEdited" : "draftAccepted");
+  if (!changed || params.learn === false) {
     log.info(`[DraftEditLearner] Edit not meaningful enough — skipping`);
     return null;
   }

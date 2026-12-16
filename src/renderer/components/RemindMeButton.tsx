@@ -35,13 +35,17 @@ export function RemindMeButton({ remindAt, onChange, disabled }: RemindMeButtonP
       if (e.target instanceof Node && !ref.current?.contains(e.target)) setIsOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsOpen(false);
+      }
     };
     document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     return () => {
       document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", escape, true);
     };
   }, [isOpen]);
 

@@ -1,5 +1,8 @@
+import { actOnThread } from "../utils/thread-actions";
+import { toggleReply, setSenderRoute } from "../utils/triage";
+import { replyCommands } from "../commands";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useAppStore, useThreadedEmails } from "../store";
+import { useAppStore, useSplitFilteredThreads } from "../store";
 import { splitAddressList, extractFirstName } from "../utils/address-parsing";
 import type { DashboardEmail, IpcResponse } from "../../shared/types";
 import { unsubscribeFromThread } from "../utils/unsubscribe";
@@ -125,14 +128,76 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     emails,
   } = useAppStore();
 
-  const { threads } = useThreadedEmails();
+  const { threads } = useSplitFilteredThreads();
 
   // Build action list dynamically based on current state
   const actions: CommandAction[] = useMemo(() => {
     const hasSelectedEmail = !!selectedEmailId;
     const hasSelectedThread = !!selectedThreadId;
 
+    const target =
+      threads.find((t) => t.threadId === selectedThreadId)?.latestReceivedEmail ??
+      emails.find((e) => e.id === selectedEmailId);
     const allActions: CommandAction[] = [
+      {
+        id: "ai-preferences",
+        label: "AI preferences",
+        category: "Settings",
+        execute: () => setShowSettings(true, "ai"),
+      },
+      ...(target?.analysis
+        ? [
+            {
+              id: "why",
+              category: "Triage",
+              label: "Why this classification?",
+              execute: () => {
+                const analysis = target.analysis;
+                if (!analysis) return;
+                const origin = analysis.classification?.replySource;
+                useAppStore
+                  .getState()
+                  .setNotice(
+                    (origin === "jev"
+                      ? "Jev · "
+                      : origin === "llm"
+                        ? "Model · "
+                        : origin === "user"
+                          ? "Your correction · "
+                          : "") + analysis.reason,
+                  );
+              },
+            },
+            {
+              id: "toggle-reply",
+              category: "Triage",
+              label: target.analysis.needsReply ? "Mark as no reply needed" : "Mark as needs reply",
+              execute: () => void toggleReply(target),
+            },
+            ...(["important", "other", ""] as const).map((route) => ({
+              id: "sender-" + route,
+              category: "Triage",
+              label: route
+                ? "Always move this sender to " + (route === "important" ? "Important" : "Other")
+                : "Reset sender routing",
+              execute: () => void setSenderRoute(target, route),
+            })),
+          ]
+        : []),
+      {
+        id: "briefing",
+        category: "Navigation",
+        label: "Daily briefing",
+        shortcut: "g b",
+        execute: () => document.getElementById("open-briefing")?.click(),
+      },
+      {
+        id: "sidebar",
+        category: "View",
+        label: "Show or hide sidebar",
+        shortcut: "⇧B",
+        execute: () => useAppStore.setState((s) => ({ sidebarHidden: !s.sidebarHidden })),
+      },
       // --- Search & Navigation ---
       {
         id: "search",
@@ -150,7 +215,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         icon: ICONS.mail,
         execute: () => {
           setViewMode("split");
-          useAppStore.getState().clearActiveSearch();
+          useAppStore.getState().setCurrentSplitId("__important__");
         },
       },
       {
@@ -181,9 +246,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       },
       {
         id: "reply-all",
-        label: "Reply all",
+        label: replyCommands.all.label,
         category: "Compose",
-        shortcut: "r",
+        shortcut: replyCommands.all.key,
         icon: ICONS.reply,
         available: () => hasSelectedEmail,
         execute: () => {
@@ -194,9 +259,9 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       },
       {
         id: "reply",
-        label: "Reply (single)",
+        label: replyCommands.single.label,
         category: "Compose",
-        shortcut: "R",
+        shortcut: replyCommands.single.key,
         icon: ICONS.reply,
         available: () => hasSelectedEmail,
         execute: () => {
@@ -227,28 +292,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         shortcut: "e",
         icon: ICONS.archive,
         available: () => hasSelectedEmail,
-        execute: () => {
-          const state = useAppStore.getState();
-          if (state.selectedThreadId) {
-            const threadEmails = state.emails.filter((e) => e.threadId === state.selectedThreadId);
-            const threadAccountId = threadEmails[0]?.accountId ?? state.currentAccountId;
-            if (!threadAccountId) return;
-            state.removeEmailsAndAdvance(
-              threadEmails.map((e) => e.id),
-              null,
-              null,
-            );
-            state.addUndoAction({
-              id: `archive-${state.selectedThreadId}-${Date.now()}`,
-              type: "archive",
-              threadCount: 1,
-              accountId: threadAccountId,
-              emails: [...threadEmails],
-              scheduledAt: Date.now(),
-              delayMs: 5000,
-            });
-          }
-        },
+        execute: () => actOnThread("archive", threads),
       },
       {
         id: "trash",
@@ -257,28 +301,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         shortcut: "#",
         icon: ICONS.trash,
         available: () => hasSelectedEmail,
-        execute: () => {
-          const state = useAppStore.getState();
-          if (state.selectedThreadId) {
-            const threadEmails = state.emails.filter((e) => e.threadId === state.selectedThreadId);
-            const threadAccountId = threadEmails[0]?.accountId ?? state.currentAccountId;
-            if (!threadAccountId) return;
-            state.removeEmailsAndAdvance(
-              threadEmails.map((e) => e.id),
-              null,
-              null,
-            );
-            state.addUndoAction({
-              id: `trash-${state.selectedThreadId}-${Date.now()}`,
-              type: "trash",
-              threadCount: 1,
-              accountId: threadAccountId,
-              emails: [...threadEmails],
-              scheduledAt: Date.now(),
-              delayMs: 5000,
-            });
-          }
-        },
+        execute: () => actOnThread("trash", threads),
       },
       {
         id: "discard-draft",
@@ -692,6 +715,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     const categoryOrder = [
       "Navigation",
       "Compose",
+      "Triage",
       "Email Actions",
       "View",
       "Agents",
@@ -700,7 +724,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       "Accounts",
     ];
 
-    for (const cat of categoryOrder) {
+    for (const cat of new Set([...categoryOrder, ...filteredActions.map((a) => a.category)])) {
       const catActions = filteredActions.filter((a) => a.category === cat);
       if (catActions.length > 0) {
         groups.push({ category: cat, actions: catActions });
@@ -778,7 +802,12 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   let flatIndex = 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Commands"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20"
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
 

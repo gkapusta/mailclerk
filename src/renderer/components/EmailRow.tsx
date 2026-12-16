@@ -1,4 +1,8 @@
-import { memo } from "react";
+import { decodeHtmlEntities } from "../utils/text";
+import { toggleReply } from "../utils/triage";
+import { batchArchive, batchMarkUnread } from "../hooks/useBatchActions";
+import { useAppStore } from "../store";
+import { memo, useSyncExternalStore } from "react";
 import { LabelChips } from "./LabelChips";
 import type { InboxDensity, SnoozedEmail } from "../../shared/types";
 import type { EmailThread } from "../store";
@@ -22,17 +26,17 @@ interface EmailRowProps {
 const densityStyles = {
   default: {
     row: "h-10 px-4 gap-2 text-sm",
-    senderWidth: "w-32",
+    senderWidth: "w-[clamp(120px,16vw,196px)]",
     priorityBadge: "text-[10px] px-1.5 py-0.5",
-    time: "w-10 text-xs",
+    time: "w-14 text-xs",
     threadBadge: "text-[10px] w-5 h-5",
     unreadDot: "w-1.5 h-1.5",
   },
   compact: {
-    row: "h-8 px-3 gap-1.5 text-xs",
-    senderWidth: "w-28",
+    row: "h-8 px-3 gap-1.5 text-[13px]",
+    senderWidth: "w-[clamp(114px,15vw,184px)]",
     priorityBadge: "text-[9px] px-1 py-px",
-    time: "w-9 text-[10px]",
+    time: "w-14 text-[11px]",
     threadBadge: "text-[9px] w-4 h-4",
     unreadDot: "w-1.5 h-1.5",
   },
@@ -76,26 +80,11 @@ function extractSenderName(from: string): string {
   return match ? match[1].trim() : from;
 }
 
-// Decode HTML entities (Gmail API returns snippets/subjects with entities like &#39;)
-function decodeHtmlEntities(text: string): string {
-  if (!text.includes("&")) return text;
-  const textarea = document.createElement("textarea");
-  textarea.innerHTML = text;
-  return textarea.value;
-}
-
 // Get the row's status pill. Returns null when no pill should render.
 //
 // Needs-reply is independent of labels (it drives auto-drafting), so it gets
 // its own pill in every tab: "Reply" until answered, "Done" once a draft was sent.
 function getPriorityLabel(thread: EmailThread): { text: string; className: string } | null {
-  if (thread.draft?.status === "created") {
-    return {
-      text: "Done",
-      className: "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300",
-    };
-  }
-
   if (thread.analysis?.needsReply && !thread.userReplied) {
     return {
       text: "Reply",
@@ -103,7 +92,41 @@ function getPriorityLabel(thread: EmailThread): { text: string; className: strin
     };
   }
 
+  if (thread.analysis?.classification?.labels.includes("action_required"))
+    return {
+      text: "Act",
+      className: "bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300",
+    };
   return null;
+}
+
+const listeners = new Set<() => void>();
+let clock: ReturnType<typeof setInterval>;
+function tick() {
+  listeners.forEach((f) => f());
+}
+function subscribe(f: () => void) {
+  if (!listeners.size) {
+    clock = setInterval(tick, 15000);
+    window.addEventListener("focus", tick);
+  }
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+    if (!listeners.size) {
+      clearInterval(clock);
+      window.removeEventListener("focus", tick);
+    }
+  };
+}
+const minute = () => Math.floor(Date.now() / 60000);
+function RowTime({ date, until }: { date: string; until?: number }) {
+  useSyncExternalStore(subscribe, minute);
+  return (
+    <time dateTime={date} title={new Date(date).toLocaleString()}>
+      {until ? formatSnoozeCountdown(until) : formatRelativeDate(date)}
+    </time>
+  );
 }
 
 // A "Remind me if no reply" reminder brought this thread back.
@@ -128,9 +151,6 @@ export const EmailRow = memo(
     returnTime,
   }: EmailRowProps) {
     const senderName = extractSenderName(thread.displaySender);
-    const time = returnTime
-      ? formatRelativeDate(new Date(returnTime).toISOString())
-      : formatRelativeDate(thread.latestReceivedEmail.date);
     const rawSnippet = thread.latestEmail.snippet || "";
     const snippet = decodeHtmlEntities(rawSnippet);
     const reminders = useReminders();
@@ -146,50 +166,69 @@ export const EmailRow = memo(
     // Unsnoozed emails appear bold like unread emails (without marking unread in Gmail)
     const isVisuallyUnread = isUnread || isRecentlyUnsnoozed;
 
+    const classification = thread.analysis?.classification;
+    const labels = classification?.labels
+      .filter((l) => !["action_required", "fyi"].includes(l))
+      .slice(0, 1);
+    function act(action: "snooze" | "unread" | "archive") {
+      const state = useAppStore.getState();
+      if (state.selectedThreadIds.size) return;
+      if (action === "snooze") {
+        state.setSelectedThreadId(thread.threadId);
+        state.setSelectedEmailId(thread.latestEmail.id);
+        state.setShowSnoozeMenu(true);
+        return;
+      }
+      state.setThreadsSelected([thread.threadId]);
+      if (action === "archive") batchArchive();
+      else batchMarkUnread();
+    }
     const showChecked = isChecked || isMultiSelectActive;
+    const inSent = useAppStore((s) => s.currentSplitId === "__sent__");
 
     return (
       <div
         data-thread-id={thread.threadId}
         data-selected={isSelected ? "true" : undefined}
         className={`
-        w-full ${ds.row} flex items-center text-left
+        relative w-full ${ds.row} flex items-center text-left
         border-b border-gray-100 dark:border-gray-700/50 group
         ${
           isSelected && !isChecked
-            ? "bg-blue-600 text-white"
+            ? "bg-blue-50 shadow-[inset_3px_0_0_#3975e9] dark:bg-blue-900/40"
             : isChecked
-              ? "bg-blue-50 dark:bg-blue-900/20 text-gray-900 dark:text-gray-100"
+              ? "bg-indigo-100 dark:bg-indigo-900/40 text-gray-900 dark:text-gray-100"
               : "hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-900 dark:text-gray-100"
         }
       `}
       >
         {/* Checkbox / Unread indicator area */}
         <div className="w-5 flex-shrink-0 flex items-center justify-center">
-          {showChecked ? (
-            <input
-              type="checkbox"
-              checked={isChecked}
-              // Handled on click, not change: a change event carries no modifier
-              // keys, so Shift-click range selection is only visible here.
-              readOnly
-              onClick={(e) => {
-                e.stopPropagation();
-                onCheckboxChange(e.shiftKey);
-              }}
-              className="w-3.5 h-3.5 rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
-              data-testid="thread-checkbox"
-            />
-          ) : (
-            <div className="w-2 flex items-center justify-center">
+          <input
+            type="checkbox"
+            aria-label={"Select " + thread.subject}
+            checked={isChecked}
+            // Handled on click, not change: a change event carries no modifier
+            // keys, so Shift-click range selection is only visible here.
+            readOnly
+            onClick={(e) => {
+              e.stopPropagation();
+              onCheckboxChange(e.shiftKey);
+            }}
+            className={
+              "w-3.5 h-3.5 rounded cursor-pointer " +
+              (showChecked
+                ? ""
+                : "absolute opacity-0 group-hover:opacity-100 focus:opacity-100 peer")
+            }
+            data-testid="thread-checkbox"
+          />
+          {!showChecked && (
+            <div className="w-2 flex items-center justify-center group-hover:hidden peer-focus:hidden pointer-events-none">
               {isRecentlyUnsnoozed ? (
-                <div
-                  className={`${ds.unreadDot} rounded-full ${isSelected ? "bg-white" : "bg-purple-500"}`}
-                />
+                <div className={`${ds.unreadDot} rounded-full bg-purple-500`} />
               ) : isUnread ? (
-                <div
-                  className={`${ds.unreadDot} rounded-full ${isSelected ? "bg-white" : "bg-blue-500"}`}
-                />
+                <div className={`${ds.unreadDot} rounded-full bg-blue-500`} />
               ) : null}
             </div>
           )}
@@ -197,69 +236,42 @@ export const EmailRow = memo(
 
         {/* Clickable area for opening the thread */}
         <button
+          aria-current={isSelected ? "true" : undefined}
           onClick={onClick}
+          title={thread.subject}
           className="flex-1 flex items-center gap-2 min-w-0 h-full text-left"
         >
           {/* Sender name */}
           <div
             className={`${ds.senderWidth} truncate font-medium flex-shrink-0 ${
-              isSelected && !isChecked
-                ? "text-white"
-                : isVisuallyUnread
-                  ? "text-gray-900 dark:text-gray-100"
-                  : "text-gray-600 dark:text-gray-400"
+              isVisuallyUnread
+                ? "text-gray-900 dark:text-gray-100"
+                : "text-gray-600 dark:text-gray-400"
             }`}
           >
+            {isUnread && <span className="sr-only">Unread, </span>}
             {senderName}
           </div>
-
-          {/* Priority label */}
-          {priorityLabel && (
-            <span
-              className={`
-          ${ds.priorityBadge} rounded flex-shrink-0 uppercase font-medium
-          ${isSelected && !isChecked ? "bg-white/20 text-white" : priorityLabel.className}
-        `}
-            >
-              {priorityLabel.text}
-            </span>
-          )}
-
-          {thread.analysis?.classification && (
-            <LabelChips
-              classification={thread.analysis.classification}
-              inverted={isSelected && !isChecked}
-              className={ds.priorityBadge}
-              max={2}
-            />
-          )}
 
           {/* Subject + Snippet (combined to use available space) */}
           <div
             className={`flex-1 min-w-0 flex items-center ${density === "compact" ? "gap-1.5" : "gap-2"}`}
           >
             <span
-              className={`font-medium truncate flex-shrink-0 max-w-[85%] ${
-                isSelected && !isChecked
-                  ? "text-white"
-                  : isVisuallyUnread
-                    ? "text-gray-900 dark:text-gray-100"
-                    : "text-gray-700 dark:text-gray-300"
+              className={`truncate flex-shrink-0 max-w-[85%] ${
+                isVisuallyUnread
+                  ? "font-semibold text-gray-900 dark:text-gray-100"
+                  : "text-gray-700 dark:text-gray-300"
               }`}
             >
               {decodeHtmlEntities(thread.subject)}
             </span>
-            <span
-              aria-hidden="true"
-              className={`flex-shrink ${isSelected && !isChecked ? "text-white/40" : "text-gray-300 dark:text-gray-600"}`}
-            >
+            <span aria-hidden="true" className="flex-shrink text-gray-300 dark:text-gray-600">
               —
             </span>
             {thread.draft ? (
               <>
-                <span
-                  className={`flex-shrink-0 ${isSelected && !isChecked ? "text-green-200" : "text-green-700 dark:text-green-400"}`}
-                >
+                <span className="flex-shrink-0 text-green-700 dark:text-green-400">
                   <svg
                     className="w-3 h-3 inline-block mr-0.5 -mt-px"
                     fill="none"
@@ -273,11 +285,9 @@ export const EmailRow = memo(
                       d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
                     />
                   </svg>
-                  Draft
+                  {thread.draft.status === "edited" ? "Draft" : "AI draft"}
                 </span>
-                <span
-                  className={`truncate min-w-0 ${isSelected && !isChecked ? "text-white/60" : "text-gray-500 dark:text-gray-400"}`}
-                >
+                <span className="truncate min-w-0 text-gray-500 dark:text-gray-400">
                   {(thread.draft.body ?? "")
                     .replace(/<[^>]*>/g, "")
                     .replace(/\n/g, " ")
@@ -285,22 +295,31 @@ export const EmailRow = memo(
                 </span>
               </>
             ) : (
-              <span
-                className={`truncate min-w-0 ${
-                  isSelected && !isChecked ? "text-white/60" : "text-gray-500 dark:text-gray-400"
-                }`}
-              >
-                {snippet}
-              </span>
+              <span className="truncate min-w-0 text-gray-500 dark:text-gray-400">{snippet}</span>
             )}
           </div>
 
+          {priorityLabel && (
+            <span
+              title={thread.analysis?.reason}
+              className={
+                ds.priorityBadge + " rounded shrink-0 font-medium " + priorityLabel.className
+              }
+            >
+              {priorityLabel.text}
+            </span>
+          )}
+          {!priorityLabel && classification && labels?.length === 1 && (
+            <LabelChips
+              classification={{ ...classification, labels }}
+              className={ds.priorityBadge}
+              max={1}
+            />
+          )}
           {/* Snooze indicator */}
           {snoozeInfo && (
             <span
-              className={`flex items-center gap-0.5 flex-shrink-0 ${
-                isSelected && !isChecked ? "text-white/60" : "text-amber-700 dark:text-amber-400"
-              }`}
+              className={`flex items-center gap-0.5 flex-shrink-0 text-amber-700 dark:text-amber-400`}
               title={`Snoozed until ${formatSnoozeTime(snoozeInfo.snoozeUntil)}`}
             >
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -317,32 +336,53 @@ export const EmailRow = memo(
           {/* Time */}
           <span
             className={`${ds.time} text-right flex-shrink-0 tabular-nums ${
-              isSelected && !isChecked
-                ? "text-white/60"
-                : snoozeInfo
-                  ? "text-amber-700 dark:text-amber-400"
-                  : "text-gray-500 dark:text-gray-400"
+              snoozeInfo ? "text-amber-700 dark:text-amber-400" : "text-gray-500 dark:text-gray-400"
             }`}
           >
-            {snoozeInfo ? formatSnoozeCountdown(snoozeInfo.snoozeUntil) : time}
+            <RowTime
+              date={
+                returnTime ? new Date(returnTime).toISOString() : thread.latestReceivedEmail.date
+              }
+              until={snoozeInfo?.snoozeUntil}
+            />
           </span>
 
           {/* Thread count badge */}
-          {thread.hasMultipleEmails && (
+          {thread.hasMultipleEmails ? (
             <span
               className={`
           ${ds.threadBadge} rounded-full flex items-center justify-center flex-shrink-0
-          ${
-            isSelected && !isChecked
-              ? "bg-white/20 text-white"
-              : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
-          }
+          bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300
         `}
             >
               {thread.emails.length}
             </span>
+          ) : (
+            <span className={ds.threadBadge + " shrink-0"} />
           )}
         </button>
+        {!inSent && !showChecked && !snoozeInfo && (
+          <div className="absolute right-2 invisible group-hover:visible group-focus-within:visible flex items-center gap-1 rounded-md bg-white shadow-sm border border-gray-200 dark:bg-gray-800 dark:border-gray-600">
+            {thread.analysis && (
+              <button
+                className="px-2 py-1 text-[11px] hover:text-blue-600 dark:hover:text-blue-400"
+                title={thread.analysis.reason}
+                onClick={() => void toggleReply(thread.latestReceivedEmail)}
+              >
+                {thread.analysis.needsReply ? "No reply" : "Needs reply"}
+              </button>
+            )}
+            {(["archive", "snooze", "unread"] as const).map((a) => (
+              <button
+                key={a}
+                className="px-2 py-1 text-[11px] capitalize hover:text-blue-600 dark:hover:text-blue-400"
+                onClick={() => act(a)}
+              >
+                {a}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   },

@@ -398,7 +398,12 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ask AI"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20"
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
 

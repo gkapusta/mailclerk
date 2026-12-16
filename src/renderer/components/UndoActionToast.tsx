@@ -1,3 +1,4 @@
+import { modalOpen } from "../commands";
 import { useEffect, useRef, useCallback } from "react";
 import { useAppStore, type UndoActionItem } from "../store";
 
@@ -295,6 +296,14 @@ export function UndoActionToast() {
     if (undoActionQueue.length === 0) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        useAppStore.getState().showSettings ||
+        modalOpen() ||
+        (e.target instanceof HTMLElement &&
+          (e.target.isContentEditable || e.target.closest("input,textarea")))
+      )
+        return;
       if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
         const currentSendQueue = useAppStore.getState().undoSendQueue;
         if (currentSendQueue.length > 0) return;

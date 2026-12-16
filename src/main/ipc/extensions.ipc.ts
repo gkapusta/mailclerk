@@ -1,3 +1,4 @@
+import { getConfig } from "./settings.ipc";
 import { ipcMain, BrowserWindow, dialog } from "electron";
 import { readFileSync } from "fs";
 import { getExtensionHost } from "../extensions";
@@ -67,12 +68,14 @@ export function registerExtensionsIpc(): void {
         const enrichments = extensionHost.getCachedEnrichments(emailId);
 
         // Check if all panels have cached data
-        const panels = extensionHost.getSidebarPanels();
-        const allCached =
-          panels.length > 0 &&
-          panels.every((p) =>
-            enrichments.some((e) => e.extensionId === p.extensionId && e.panelId === p.id),
-          );
+        const email = getEmail(emailId);
+        const allowResearch = getConfig().enableSenderLookup && email?.analysis?.needsReply;
+        const panels = extensionHost
+          .getSidebarPanels()
+          .filter((p) => p.extensionId !== "web-search" || allowResearch);
+        const allCached = panels.every((p) =>
+          enrichments.some((e) => e.extensionId === p.extensionId && e.panelId === p.id),
+        );
 
         const elapsed = performance.now() - t0;
         if (elapsed > 5)
@@ -83,7 +86,6 @@ export function registerExtensionsIpc(): void {
         if (!allCached) {
           // Trigger on-demand enrichment in the background.
           // Results will arrive via "extensions:enrichment-ready" IPC event.
-          const email = getEmail(emailId);
           if (email) {
             const threadEmails = getEmailsByThread(email.threadId, email.accountId);
             extensionHost

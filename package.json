@@ -19,6 +19,7 @@
     "dev": "npm run ensure-native && npm run build:worker && electron-vite dev",
     "build:worker": "vite build --config vite.worker.config.ts",
     "build": "electron-vite build && npm run build:worker",
+    "preview:demo": "node scripts/demo/preview.mjs",
     "preview": "electron-vite preview",
     "ensure-native": "./scripts/ensure-native-modules.sh",
     "postinstall": "electron-builder install-app-deps",

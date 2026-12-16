@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { getKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { useAppStore } from "../store";
 
@@ -35,6 +35,13 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
   const keyboardBindings = useAppStore((s) => s.keyboardBindings);
   const shortcuts = useMemo(() => getKeyboardShortcuts(keyboardBindings), [keyboardBindings]);
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, [isOpen]);
   // Handle Escape key to close
   useEffect(() => {
     if (!isOpen) return;
@@ -54,8 +61,14 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl dark:shadow-black/40 w-full max-w-lg p-6">
+    <dialog
+      ref={dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      className="m-auto bg-transparent p-0 rounded-lg backdrop:bg-black/50 w-full max-w-lg"
+    >
+      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl dark:shadow-black/40 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
             Keyboard Shortcuts
@@ -64,6 +77,7 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
             {keyboardBindings === "gmail" ? "Gmail" : "Superhuman"} bindings
           </span>
           <button
+            autoFocus
             onClick={onClose}
             className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 ml-auto"
             title="Close (Esc)"
@@ -97,6 +111,6 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
           </p>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -1,6 +1,7 @@
+import { snapshotAttachments } from "../services/outbox-service";
 import { ipcMain, BrowserWindow } from "electron";
 import { randomUUID } from "crypto";
-import { getEmailSyncService } from "./sync.ipc";
+import { archiveThread, getEmailSyncService } from "./sync.ipc";
 import {
   getEmail,
   getAccounts,
@@ -15,10 +16,12 @@ import {
   getSendAsAliasFetchedAt,
   upsertSendAsAliases,
 } from "../db";
-import { networkMonitor } from "../services/network-monitor";
+import type { OutboxItem } from "../db";
+import type { GmailClient } from "../services/gmail-client";
+import { getConfig } from "./settings.ipc";
 import { reminderService } from "../services/reminder-service";
 import { outboxService } from "../services/outbox-service";
-import { isNetworkError } from "../services/network-errors";
+
 import { learnFromDraftEdit } from "../services/draft-edit-learner";
 import type {
   IpcResponse,
@@ -30,42 +33,11 @@ import type {
   SendMessageResult,
   SendAsAlias,
 } from "../../shared/types";
-import { formatAddressesWithNames, extractThreadNames } from "../utils/address-formatting";
+import { extractThreadNames } from "../utils/address-formatting";
 import { computeReplyRecipients } from "../../shared/reply-recipients";
 import { createLogger } from "../services/logger";
 
 const log = createLogger("compose-ipc");
-
-/**
- * Queue a message to the outbox for offline sending
- */
-function queueToOutbox(options: SendMessageOptions & { accountId: string }): SendMessageResult {
-  // Pre-format addresses with display names so they're stored correctly
-  const formattedTo = formatAddressesWithNames(options.to, options.recipientNames);
-  const formattedCc = options.cc
-    ? formatAddressesWithNames(options.cc, options.recipientNames)
-    : undefined;
-  const formattedBcc = options.bcc
-    ? formatAddressesWithNames(options.bcc, options.recipientNames)
-    : undefined;
-
-  const id = outboxService.queue({
-    accountId: options.accountId,
-    type: options.threadId ? "reply" : "send",
-    threadId: options.threadId,
-    from: options.from,
-    to: formattedTo,
-    cc: formattedCc,
-    bcc: formattedBcc,
-    subject: options.subject,
-    bodyHtml: options.bodyHtml || "",
-    bodyText: options.bodyText,
-    inReplyTo: options.inReplyTo,
-    references: options.references,
-    attachments: options.attachments,
-  });
-  return { id, threadId: options.threadId || "", queued: true };
-}
 
 /**
  * Escape HTML entities for safe display
@@ -220,81 +192,45 @@ export function registerComposeIpc(): void {
         options = { ...options, recipientNames: { ...threadNames, ...options.recipientNames } };
       }
 
-      // Queued new messages have no thread id yet, so they get no reminder.
-      const setReminder = (threadId: string | undefined) => {
-        if (options.remindAt && threadId) {
-          reminderService.set(options.accountId, threadId, options.remindAt);
-        }
-      };
-
-      // If we know we're offline, queue immediately
-      if (!networkMonitor.isOnline) {
-        log.info("[Compose] Offline, queueing message to outbox");
-        const result = queueToOutbox(options);
-        setReminder(options.threadId);
-        return { success: true, data: result };
-      }
-
       try {
-        const syncService = getEmailSyncService();
-        const client = syncService.getClientForAccount(options.accountId);
-        if (!client) {
-          // No client - queue to outbox, will be sent when client is available
-          log.info("[Compose] No client available, queueing to outbox");
-          const result = queueToOutbox(options);
-          setReminder(options.threadId);
-          return { success: true, data: result };
-        }
-
-        const result = await client.sendMessage(options);
-        setReminder(result.threadId);
-
-        // After sending a reply, mark the thread as read.
-        // Skip for forwards — forwarding doesn't mean the user addressed the original conversation
-        if (options.threadId && !options.isForward) {
-          // Fire-and-forget: mark thread read so Gmail shows it as read
-          markThreadAsReadAfterSend(client, options.threadId, options.accountId);
-          // Fire-and-forget: learn from draft edits (compare AI draft vs what was sent)
-          learnFromDraftEdit({
-            threadId: options.threadId,
-            accountId: options.accountId,
-            sentBodyHtml: options.bodyHtml || "",
-            sentBodyText: options.bodyText,
-          })
-            .then((result) => {
-              if (result && (result.promoted.length > 0 || result.draftMemoriesCreated > 0)) {
-                log.info(
-                  `[Compose] Draft edit learning: ${result.promoted.length} promoted, ${result.draftMemoriesCreated} draft memories created/voted`,
-                );
-                notifyDraftEditLearned({
-                  promoted: result.promoted,
-                  draftMemoriesCreated: result.draftMemoriesCreated,
-                  draftMemoryIds: result.draftMemoryIds,
-                });
-              }
-            })
-            .catch((err) => {
-              log.error({ err: err }, "[Compose] Draft edit learning failed");
-            });
-        }
-
-        return { success: true, data: { ...result, queued: false } };
+        return { success: true, data: await outboxService.queue(options) };
       } catch (error) {
-        // If network error, auto-queue instead of failing
-        if (isNetworkError(error)) {
-          log.info("[Compose] Network error during send, queueing to outbox");
-          networkMonitor.setOffline(); // Update state since we now know
-          const result = queueToOutbox(options);
-          setReminder(options.threadId);
-          return { success: true, data: result };
-        }
-
-        // Non-network error (auth, invalid recipient) - return error
         return {
           success: false,
-          error: error instanceof Error ? error.message : "Failed to send message",
+          error: error instanceof Error ? error.message : "Could not save outgoing mail",
         };
       }
+    },
+  );
+
+  // All post-send work is downstream of a confirmed Gmail ID, including after restart.
+  outboxService.on(
+    "sent",
+    (result: { threadId: string }, item: OutboxItem, client: GmailClient) => {
+      if (item.delivery?.remindAt && result.threadId) {
+        try {
+          reminderService.set(item.accountId, result.threadId, item.delivery.remindAt);
+        } catch (err) {
+          log.warn({ err }, "Could not set reminder");
+        }
+      }
+      if (!item.threadId || item.delivery?.isForward) return;
+      const { threadId, accountId } = item;
+      void markThreadAsReadAfterSend(client, threadId, accountId);
+      if (item.delivery?.archiveThreadId === threadId)
+        void archiveThread(accountId, threadId).catch((err) => log.warn({ err }, "Archive failed"));
+      void learnFromDraftEdit({
+        learn: getConfig().learnFromEdits,
+        threadId,
+        accountId,
+        sentBodyHtml: item.bodyHtml,
+        sentBodyText: item.bodyText,
+      })
+        .then((data) => {
+          if (data && (data.promoted.length || data.draftMemoriesCreated))
+            notifyDraftEditLearned(data);
+        })
+        .catch((err) => log.warn({ err }, "Draft learning failed"));
     },
   );
 
@@ -314,6 +250,7 @@ export function registerComposeIpc(): void {
           updatedAt: now,
         };
 
+        fullDraft.attachments = await snapshotAttachments(fullDraft.attachments);
         saveLocalDraft(fullDraft);
         return { success: true, data: fullDraft };
       } catch (error) {
@@ -346,6 +283,7 @@ export function registerComposeIpc(): void {
           updatedAt: Date.now(),
         };
 
+        updated.attachments = await snapshotAttachments(updated.attachments);
         saveLocalDraft(updated);
         return { success: true, data: updated };
       } catch (error) {
@@ -433,6 +371,9 @@ export function registerComposeIpc(): void {
           bodyText: draft.bodyText,
           threadId: draft.threadId,
           inReplyTo: draft.inReplyTo,
+          references: draft.references,
+          attachments: draft.attachments,
+          from: draft.fromAddress,
         });
 
         // Update local draft with Gmail ID

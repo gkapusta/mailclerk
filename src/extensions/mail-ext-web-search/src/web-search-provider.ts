@@ -9,6 +9,7 @@ import type { DashboardEmail, LlmProvider, SenderLookupProvider } from "../../..
 export interface WebSearchProviderDeps {
   /** Which search backend to use, plus the Exa API key if relevant. */
   getSearchConfig: () => {
+    enabled: boolean;
     provider: SenderLookupProvider;
     exaApiKey: string;
   };
@@ -400,7 +401,11 @@ export function createWebSearchProvider(
 
     canEnrich(email: DashboardEmail): boolean {
       // Skip if the email is from a reminder service with no thread context
-      return !isReminderService(email.from);
+      return (
+        deps.getSearchConfig().enabled &&
+        !!email.analysis?.needsReply &&
+        !isReminderService(email.from)
+      );
     },
 
     async enrich(
@@ -452,6 +457,7 @@ export function createWebSearchProvider(
       try {
         const searchQuery = buildSearchQuery(senderName, realSenderEmail);
         const searchConfig = deps.getSearchConfig();
+        if (!searchConfig.enabled || !email.analysis?.needsReply) return null;
 
         // Exa needs its key; without one, fall back to the backend's own search.
         let useExa = searchConfig.provider === "exa";

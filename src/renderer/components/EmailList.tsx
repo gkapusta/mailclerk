@@ -1,3 +1,5 @@
+import { restoreLocalDraft } from "../utils/restore-draft";
+import { isWorkView } from "../utils/inbox-views";
 import { useQueryClient } from "@tanstack/react-query";
 import { threadQueryOptions } from "../utils/thread-query";
 import React, { useEffect, useRef, useCallback, useMemo, memo } from "react";
@@ -13,15 +15,9 @@ import {
   batchMarkUnread,
   batchToggleStar,
 } from "../hooks/useBatchActions";
-import { draftBodyToHtml } from "../../shared/draft-utils";
+
 import { draftMatchesSplit } from "../utils/split-conditions";
 import { useVirtualizer } from "@tanstack/react-virtual";
-
-/** Check if bodyHtml already contains rich formatting tags (from TipTap or draftBodyToHtml).
- *  If so, use it directly instead of re-converting from bodyText. */
-function hasRichFormatting(html: string): boolean {
-  return /<(p|div|br|strong|em|ol|ul|li)\b/i.test(html);
-}
 
 const densityOrder: InboxDensity[] = ["default", "compact"];
 const densityLabels: Record<InboxDensity, string> = {
@@ -72,7 +68,7 @@ function EmailListImpl() {
     setThreadsSelected,
     clearSelectedThreads,
     selectAllThreads,
-    setCurrentSplitId,
+
     setSelectedDraftId,
     removeRecentlyUnsnoozedThread,
     markThreadAsRead,
@@ -82,6 +78,41 @@ function EmailListImpl() {
   // keyboard navigation all switch to the same account in the same commit.
   const { threads } = useSplitFilteredThreads();
   const queryClient = useQueryClient();
+  const cursor = useRef({ index: 0, scope: "" });
+  // A correction or background triage may move a row out of this view.
+  React.useLayoutEffect(() => {
+    const state = useAppStore.getState();
+    if (state.viewMode !== "split" || state.activeSearchQuery || state.selectedDraftId) return;
+    const visible = new Set(
+      threads
+        .filter((t) => state.currentSplitId !== "__drafts__" || !!t.draft?.body)
+        .map((t) => t.threadId),
+    );
+    const scope = JSON.stringify([state.currentAccountId, state.currentSplitId]);
+    const rows =
+      state.currentSplitId === "__drafts__"
+        ? threads.filter((t) => visible.has(t.threadId))
+        : threads;
+    const index = rows.findIndex((t) => t.threadId === state.selectedThreadId);
+    if (index >= 0) cursor.current = { index, scope };
+    else if (state.selectedThreadId || (cursor.current.scope !== scope && rows.length)) {
+      const position = Math.min(
+        cursor.current.scope === scope ? cursor.current.index : 0,
+        rows.length - 1,
+      );
+      const next = rows[position];
+      cursor.current = { index: Math.max(position, 0), scope: next ? scope : "" };
+      useAppStore.setState({
+        selectedEmailId: next?.latestEmail.id ?? null,
+        selectedThreadId: next?.threadId ?? null,
+        focusedThreadEmailId: null,
+      });
+    }
+    if ([...state.selectedThreadIds].some((id) => !visible.has(id)))
+      state.setThreadsSelected([...state.selectedThreadIds].filter((id) => visible.has(id)));
+    if (state.lastSelectedThreadId && !visible.has(state.lastSelectedThreadId))
+      state.setLastSelectedThreadId(null);
+  }, [threads, currentSplitId, currentAccountId, selectedThreadId]);
   // Warm only the selected conversation after a brief pause. Rapid j/k repeats
   // cancel the timer, so browsing doesn't fetch every thread passed along the way.
   useEffect(() => {
@@ -128,20 +159,9 @@ function EmailListImpl() {
 
   const handleDraftClick = useCallback(
     (draft: LocalDraft) => {
-      const restoredDraft = {
-        bodyHtml: hasRichFormatting(draft.bodyHtml)
-          ? draft.bodyHtml
-          : draftBodyToHtml(draft.bodyText || draft.bodyHtml),
-        bodyText: draft.bodyText ?? "",
-        to: draft.to,
-        cc: draft.cc,
-        bcc: draft.bcc,
-        subject: draft.subject,
-        localDraftId: draft.id,
-      };
-
+      const restoredDraft = restoreLocalDraft(draft);
       // Forward drafts belong inline in their thread
-      if (draft.isForward && draft.inReplyTo) {
+      if (!draft.prepared && draft.isForward && draft.inReplyTo) {
         setSelectedDraftId(null);
         setSelectedEmailId(draft.inReplyTo);
         setSelectedThreadId(draft.threadId ?? null);
@@ -400,7 +420,7 @@ function EmailListImpl() {
       } else if (currentSplit) {
         // Custom split: only show drafts whose recipients/subject match the split
         draftsToShow = localDrafts.filter((d) => draftMatchesSplit(d, currentSplit));
-      } else if (currentSplitId === "__other__") {
+      } else if (isWorkView(currentSplitId) || currentSplitId === "__other__") {
         // "Other" is a catch-all for low-priority — don't surface drafts here
         draftsToShow = [];
       } else {
@@ -452,6 +472,9 @@ function EmailListImpl() {
       initialSelectedIdx > 0 ? Math.max(0, initialSelectedIdx * rowHeight - 300) : undefined,
   });
 
+  React.useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
   // Scroll selected thread into view when selection changes (not on mount —
   // initialOffset handles that). items and virtualizer are read from the closure
   // and are always fresh for the render where selectedThreadId changed.
@@ -504,39 +527,8 @@ function EmailListImpl() {
   return (
     <div className="flex-1 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col overflow-hidden">
       {/* Header - top-level mailbox tabs + actions */}
-      <div className="h-10 px-4 flex items-center justify-between border-b border-gray-200 dark:border-gray-700">
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => {
-              if (isSentView) setCurrentSplitId("__important__");
-            }}
-            className={`px-2 py-1 text-sm font-medium rounded transition-colors focus:outline-none ${
-              !isSentView
-                ? "text-gray-900 dark:text-gray-100"
-                : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            Inbox
-          </button>
-          <button
-            onClick={() => setCurrentSplitId("__sent__")}
-            className={`px-2 py-1 text-sm font-medium rounded transition-colors inline-flex items-center gap-1 focus:outline-none ${
-              isSentView
-                ? "text-gray-900 dark:text-gray-100"
-                : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"
-              />
-            </svg>
-            Sent
-          </button>
-        </div>
+      <div className="h-11 shrink-0 gap-2 pl-2 pr-3 flex items-center justify-between border-b border-gray-200 dark:border-gray-700">
+        <SplitTabs />
         <div className="flex items-center gap-2">
           {isAnalyzingTask && (
             <span className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400">
@@ -615,12 +607,9 @@ function EmailListImpl() {
         </div>
       </div>
 
-      {/* Split tabs - hidden in Sent view since sub-tabs are inbox-specific */}
-      {!isSentView && <SplitTabs />}
-
       {/* Initial sync progress bar */}
       {isInitialSyncing && (
-        <div className="px-4 py-1.5 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-750">
+        <div className="px-4 py-1.5 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs text-gray-500 dark:text-gray-400">
               Loading inbox: {currentProgress.fetched.toLocaleString()} /{" "}

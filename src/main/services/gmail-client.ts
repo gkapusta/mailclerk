@@ -1077,6 +1077,7 @@ export class GmailClient {
     };
 
     const mailOptions: Mail.Options = {
+      messageId: options.messageId,
       from: options.from,
       to: formatAddresses(options.to),
       subject: options.subject,
@@ -1123,7 +1124,7 @@ export class GmailClient {
               path: att.path,
               contentType: att.mimeType,
             };
-          } else if (att.content) {
+          } else if (att.content !== undefined) {
             // Base64-encoded content (forwarded attachments)
             return {
               filename: att.filename,
@@ -1131,7 +1132,7 @@ export class GmailClient {
               contentType: att.mimeType,
             };
           }
-          return { filename: att.filename, content: "", contentType: att.mimeType };
+          throw new Error(`Missing attachment: ${att.filename}`);
         }),
       );
       mailOptions.attachments = [...(mailOptions.attachments || []), ...regularAttachments];

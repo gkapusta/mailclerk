@@ -1,3 +1,4 @@
+import { replyCommands } from "../commands";
 import { useAppStore } from "../store";
 
 type Hint = {
@@ -8,7 +9,7 @@ type Hint = {
 const DEFAULT_HINTS: Hint[] = [
   { key: "j/k", label: "navigate" },
   { key: "Enter", label: "open" },
-  { key: "r", label: "reply" },
+  replyCommands.single,
   { key: "e", label: "archive" },
   { key: "u", label: "unread" },
   { key: "x", label: "select" },
@@ -22,15 +23,15 @@ const BATCH_HINTS: Hint[] = [
   { key: "e", label: "archive" },
   { key: "#", label: "trash" },
   { key: "u", label: "unread" },
-  { key: "Cmd+A", label: "select all" },
+  { key: "⌘A", label: "select all" },
   { key: "Esc", label: "deselect" },
 ];
 
 const FULL_VIEW_HINTS: Hint[] = [
   { key: "Esc", label: "back" },
   { key: "j/k", label: "prev/next" },
-  { key: "Enter", label: "reply" },
-  { key: "R", label: "reply all" },
+  { key: "Enter", label: "reply all" },
+  replyCommands.single,
   { key: "f", label: "forward" },
   { key: "e", label: "archive" },
   { key: "u", label: "unread" },
@@ -40,13 +41,13 @@ const SEARCH_RESULTS_HINTS: Hint[] = [
   { key: "j/k", label: "navigate" },
   { key: "Enter", label: "open" },
   { key: "e", label: "archive" },
-  { key: "r", label: "reply" },
+  replyCommands.single,
   { key: "Esc", label: "back to inbox" },
 ];
 
 const COMPOSE_HINTS: Hint[] = [
-  { key: "Cmd+Enter", label: "send" },
-  { key: "Esc", label: "cancel" },
+  { key: "⌘Enter", label: "send" },
+  { key: "Esc", label: "close" },
 ];
 
 function HintItem({ hint }: { hint: Hint }) {
@@ -55,7 +56,7 @@ function HintItem({ hint }: { hint: Hint }) {
       <kbd className="px-1.5 py-0.5 text-xs font-mono bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded">
         {hint.key}
       </kbd>
-      <span className="text-gray-600 dark:text-gray-300">{hint.label}</span>
+      <span className="text-gray-600 dark:text-gray-300">{hint.label.toLowerCase()}</span>
     </span>
   );
 }
@@ -64,6 +65,7 @@ export function KeyboardHints() {
   const {
     viewMode,
     composeState,
+    isInlineReplyOpen,
     isSearchOpen,
     isCommandPaletteOpen,
     activeSearchQuery,
@@ -76,9 +78,10 @@ export function KeyboardHints() {
   }
 
   // Show compose hints when composing
-  if (composeState?.isOpen) {
+  if (composeState?.isOpen || isInlineReplyOpen) {
     return (
       <div className="h-8 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center justify-center gap-6 text-xs">
+        {isInlineReplyOpen && <HintItem hint={{ key: "Enter", label: "focus reply" }} />}
         {COMPOSE_HINTS.map((hint) => (
           <HintItem key={hint.key} hint={hint} />
         ))}

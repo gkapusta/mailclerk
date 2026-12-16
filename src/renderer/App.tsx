@@ -1,9 +1,10 @@
+import { Briefing } from "./components/Briefing";
 import { useEffect, useState, useCallback, useRef, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery } from "@tanstack/react-query";
 import {
   useAppStore,
-  useThreadedEmails,
+  useSplitFilteredThreads,
   selectImportantUnreadCount,
   type Account,
   type SyncStatus,
@@ -20,7 +21,8 @@ import { AgentCommandPalette } from "./components/AgentCommandPalette";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { KeyboardHints } from "./components/KeyboardHints";
 import { OfflineBanner } from "./components/OfflineBanner";
-import { UndoSendToast } from "./components/UndoSendToast";
+import { OutboxPanel } from "./components/OutboxPanel";
+import { UndoSendToast, reconcileDelivery } from "./components/UndoSendToast";
 import { LinkStatusBar } from "./components/LinkStatusBar";
 import { UndoActionToast } from "./components/UndoActionToast";
 import { DraftEditLearnedToast } from "./components/DraftEditLearnedToast";
@@ -57,7 +59,7 @@ import type {
 import type { ScopedAgentEvent, AgentProviderConfig } from "../shared/agent-types";
 import { mergeAndThreadSearchResults } from "./utils/searchResults";
 import { getRecentEmailIds } from "./utils/recent-email-ids";
-import { createSearchResponseGuard } from "./utils/search-response-guard";
+import { loadRemotePage } from "./utils/remote-search";
 import { useRemindersSubscription } from "./hooks/useReminders";
 import type { EmailThread } from "./store";
 
@@ -237,7 +239,7 @@ function SearchResultsView() {
   const selectedThreadId = useAppStore((s) => s.selectedThreadId);
   const currentAccountId = useAppStore((s) => s.currentAccountId);
   const accounts = useAppStore((s) => s.accounts);
-  const isOnline = useAppStore((s) => s.isOnline);
+
   const remoteSearchNextPageToken = useAppStore((s) => s.remoteSearchNextPageToken);
   const remoteSearchLoadingMore = useAppStore((s) => s.remoteSearchLoadingMore);
   const {
@@ -247,8 +249,6 @@ function SearchResultsView() {
     setSelectedThreadId,
     setSelectedDraftId,
     setViewMode,
-    setRemoteSearchResults,
-    setRemoteSearchError,
   } = useAppStore.getState();
 
   const currentUserEmail = accounts.find((a) => a.id === currentAccountId)?.email;
@@ -267,77 +267,8 @@ function SearchResultsView() {
     [addEmails, setSelectedDraftId, setSelectedEmailId, setSelectedThreadId, setViewMode],
   );
 
-  const retryRemoteSearch = useCallback(() => {
-    if (!activeSearchQuery || !currentAccountId || !isOnline) return;
-    if (useAppStore.getState().remoteSearchStatus === "searching") return;
-    const query = activeSearchQuery;
-    const isCurrentSearch = createSearchResponseGuard();
-
-    // Reset to searching state
-    useAppStore.getState().setRemoteSearching();
-
-    window.api.emails
-      .searchRemote(query, currentAccountId, 50)
-      .then(
-        (response: {
-          success: boolean;
-          data?: { emails: DashboardEmail[]; nextPageToken?: string };
-          error?: string;
-        }) => {
-          if (!isCurrentSearch()) return;
-          if (response.success && response.data) {
-            setRemoteSearchResults(response.data.emails);
-            useAppStore
-              .getState()
-              .setRemoteSearchNextPageToken(response.data.nextPageToken ?? null);
-          } else {
-            setRemoteSearchError(response.error || "Gmail search failed");
-          }
-        },
-      )
-      .catch((err: Error) => {
-        if (!isCurrentSearch()) return;
-        setRemoteSearchError(err.message || "Gmail search failed");
-      });
-  }, [activeSearchQuery, currentAccountId, isOnline, setRemoteSearchResults, setRemoteSearchError]);
-
-  // Load more results from Gmail when scrolled to bottom
-  const loadMoreResults = useCallback(() => {
-    const state = useAppStore.getState();
-    const {
-      activeSearchQuery: query,
-      remoteSearchNextPageToken: pageToken,
-      remoteSearchLoadingMore: loading,
-      currentAccountId: accountId,
-    } = state;
-    if (!query || !pageToken || loading || !accountId) return;
-    const isCurrentSearch = createSearchResponseGuard();
-    useAppStore.getState().setRemoteSearchLoadingMore(true);
-
-    window.api.emails
-      .searchRemote(query, accountId, 50, pageToken)
-      .then(
-        (response: {
-          success: boolean;
-          data?: { emails: DashboardEmail[]; nextPageToken?: string };
-          error?: string;
-        }) => {
-          if (!isCurrentSearch()) return;
-          if (response.success && response.data) {
-            useAppStore.getState().appendRemoteSearchResults(response.data.emails);
-            useAppStore
-              .getState()
-              .setRemoteSearchNextPageToken(response.data.nextPageToken ?? null);
-          }
-        },
-      )
-      .catch(() => {
-        // Silently fail load-more — user can scroll down again to retry
-      })
-      .finally(() => {
-        if (isCurrentSearch()) useAppStore.getState().setRemoteSearchLoadingMore(false);
-      });
-  }, []);
+  const retryRemoteSearch = useCallback(() => void loadRemotePage(), []);
+  const loadMoreResults = useCallback(() => void loadRemotePage(true), []);
 
   // IntersectionObserver to detect scroll-to-bottom for infinite scroll.
   // Uses the scroll container as root so clipped elements are detected correctly.
@@ -692,6 +623,27 @@ export default function App() {
   useRemindersSubscription();
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const dismiss = (e: PointerEvent) => {
+      if (e.target instanceof Node && !accountMenuRef.current?.contains(e.target))
+        setAccountMenuOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [accountMenuOpen]);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [scheduledPanelOpen, setScheduledPanelOpen] = useState(false);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>([]);
@@ -718,7 +670,6 @@ export default function App() {
   }, [importantUnreadCount]);
   const extensionAuthRequired = useAppStore((s) => s.extensionAuthRequired);
   const agentAuthRequired = useAppStore((s) => s.agentAuthRequired);
-  const isOnline = useAppStore((s) => s.isOnline);
   const outboxStats = useAppStore((s) => s.outboxStats);
   const scheduledMessageStats = useAppStore((s) => s.scheduledMessageStats);
   const resolvedTheme = useAppStore((s) => s.resolvedTheme);
@@ -1270,11 +1221,13 @@ export default function App() {
     });
 
     // Listen for outbox events
-    window.api.outbox.onSent((data: { id: string; gmailId?: string }) => {
-      console.log(`[Outbox] Message sent: ${data.id}`);
+    window.api.outbox.onSent((data: { id: string; gmailId?: string; accountId?: string }) => {
+      reconcileDelivery(data.id, data.gmailId);
+      if (data.accountId) void window.api.sync.now(data.accountId);
+      useAppStore.getState().setNotice("Message sent");
     });
     window.api.outbox.onFailed((data: { id: string; error: string; permanent: boolean }) => {
-      console.log(`[Outbox] Message failed: ${data.id} - ${data.error}`);
+      reconcileDelivery(data.id);
       if (data.permanent) {
         setError(`Failed to send message: ${data.error}`);
       }
@@ -1719,11 +1672,15 @@ export default function App() {
   const handleCancelScheduled = async (id: string) => {
     const result = (await window.api.scheduledSend.cancel(id)) as {
       success: boolean;
-      data?: { draftId?: string };
+      data?: unknown;
       error?: string;
     };
     if (!result.success) {
       setError(result.error || "Failed to cancel scheduled message");
+    } else {
+      const state = useAppStore.getState();
+      state.addLocalDraft(LocalDraftSchema.parse(result.data));
+      state.setNotice("Scheduled send cancelled. Saved in Drafts.");
     }
   };
 
@@ -1747,7 +1704,7 @@ export default function App() {
           <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-200">MailClerk</h1>
           {/* Account Selector */}
           {accounts.length > 0 && (
-            <div className="titlebar-no-drag relative">
+            <div ref={accountMenuRef} className="titlebar-no-drag relative">
               <button
                 onClick={() => setAccountMenuOpen(!accountMenuOpen)}
                 className="flex items-center space-x-2 px-3 py-1.5 text-sm bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors"
@@ -1873,6 +1830,8 @@ export default function App() {
           )}
         </div>
         <div className="titlebar-no-drag flex items-center space-x-2">
+          <Briefing />
+          <SidebarToggle />
           {/* Search button */}
           <button
             onClick={openSearch}
@@ -1889,39 +1848,7 @@ export default function App() {
               />
             </svg>
           </button>
-          {/* Outbox badge (show when there are pending messages and online) */}
-          {isOnline && outboxStats.pending > 0 && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 rounded-lg text-sm">
-              <svg
-                className="w-4 h-4 animate-pulse"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
-                />
-              </svg>
-              <span>{outboxStats.pending} sending</span>
-            </div>
-          )}
-          {/* Outbox badge for failed messages */}
-          {outboxStats.failed > 0 && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 rounded-lg text-sm">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                />
-              </svg>
-              <span>{outboxStats.failed} failed</span>
-            </div>
-          )}
+          {outboxStats.pending + outboxStats.failed + outboxStats.sending > 0 && <OutboxPanel />}
           {/* Scheduled send badge (clickable) */}
           {scheduledMessageStats.scheduled > 0 && (
             <div className="relative" ref={scheduledPanelRef}>
@@ -2297,7 +2224,7 @@ export default function App() {
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       {/* Undo Toasts (send + archive/delete) + Draft Edit Learning */}
-      <div className="fixed bottom-4 left-4 z-50 flex flex-col gap-2">
+      <div className="fixed bottom-11 left-4 z-50 flex flex-col gap-2">
         <UndoSendToast />
         <UndoActionToast />
         <DraftEditLearnedToast />
@@ -2323,7 +2250,7 @@ function OpenSnoozeOverlay() {
   const {
     selectedEmailId,
     selectedThreadId,
-    currentAccountId,
+    currentAccountId: activeAccountId,
     emails,
     setSelectedEmailId: _setSelectedEmailId2,
     setSelectedThreadId: _setSelectedThreadId2,
@@ -2334,9 +2261,12 @@ function OpenSnoozeOverlay() {
   } = useAppStore();
   const showSnoozeMenu = useAppStore((s) => s.showSnoozeMenu);
   const setShowSnoozeMenu = useAppStore((s) => s.setShowSnoozeMenu);
-  const { threads: currentThreads } = useThreadedEmails();
+  const { threads: currentThreads } = useSplitFilteredThreads();
 
-  const selectedEmail = emails.find((e) => e.id === selectedEmailId);
+  const selectedEmail = selectedThreadIds.size
+    ? currentThreads.find((t) => selectedThreadIds.has(t.threadId))?.latestEmail
+    : emails.find((e) => e.id === selectedEmailId);
+  const currentAccountId = selectedEmail?.accountId ?? activeAccountId;
 
   if (!showSnoozeMenu || !selectedEmail || !currentAccountId) return null;
 
@@ -2345,6 +2275,9 @@ function OpenSnoozeOverlay() {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Snooze"
       className="fixed inset-0 z-50 flex items-center justify-center"
       onMouseDown={(e) => {
         // Close when clicking the backdrop (not the menu itself)
@@ -2398,7 +2331,7 @@ function OpenSnoozeOverlay() {
                       id: `snooze-${tid}-${Date.now()}`,
                       emailId: thread.latestEmail.id,
                       threadId: tid,
-                      accountId: currentAccountId,
+                      accountId: thread.latestEmail.accountId ?? currentAccountId,
                       snoozeUntil: snoozedEmail.snoozeUntil,
                       snoozedAt: snoozedEmail.snoozedAt,
                     });
@@ -2409,26 +2342,46 @@ function OpenSnoozeOverlay() {
               });
 
               // Queue undo synchronously to avoid race with other actions in the rAF delay
-              addUndoAction({
-                id: `snooze-batch-${Date.now()}`,
-                type: "snooze",
-                threadCount: threadIdsToSnooze.length,
-                accountId: currentAccountId,
-                emails: [],
-                scheduledAt: Date.now(),
-                delayMs: 5000,
-                snoozedThreadIds: threadIdsToSnooze,
-              });
+              const groups = new Map<string, string[]>();
+              for (const tid of threadIdsToSnooze) {
+                const account =
+                  currentThreads.find((t) => t.threadId === tid)?.latestEmail.accountId ??
+                  currentAccountId;
+                const ids = groups.get(account) ?? [];
+                ids.push(tid);
+                groups.set(account, ids);
+              }
+              for (const [accountId, ids] of groups)
+                addUndoAction({
+                  id: crypto.randomUUID(),
+                  type: "snooze",
+                  threadCount: ids.length,
+                  accountId,
+                  emails: [],
+                  scheduledAt: Date.now(),
+                  delayMs: 5000,
+                  snoozedThreadIds: ids,
+                });
 
               // Fire API calls for remaining threads in background
               for (const tid of otherThreadIds) {
                 const thread = currentThreads.find((t) => t.threadId === tid);
                 if (thread) {
                   window.api.snooze
-                    .snooze(thread.latestEmail.id, tid, currentAccountId, snoozeUntil)
-                    .catch((err: unknown) =>
-                      console.error("Batch snooze failed for thread", tid, err),
-                    );
+                    .snooze(
+                      thread.latestEmail.id,
+                      tid,
+                      thread.latestEmail.accountId ?? currentAccountId,
+                      snoozeUntil,
+                    )
+                    .then((r: IpcResponse<SnoozedEmail>) => {
+                      if (!r.success) throw Error(r.error);
+                    })
+                    .catch(() => {
+                      const state = useAppStore.getState();
+                      state.removeSnoozedThread(tid);
+                      state.setError("Could not snooze " + thread.subject);
+                    });
                 }
               }
             } else {
@@ -2483,5 +2436,39 @@ function OpenSnoozeOverlay() {
         />
       </div>
     </div>
+  );
+}
+
+function SidebarToggle() {
+  const hidden = useAppStore((s) => s.sidebarHidden);
+  const selected = useAppStore((s) => s.selectedEmailId);
+  return (
+    <button
+      aria-pressed={!hidden && !!selected}
+      aria-label="Toggle sidebar"
+      title="Show or hide sidebar (⇧B)"
+      className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
+      onClick={() => {
+        const s = useAppStore.getState();
+        if (!selected) {
+          s.setNotice("Select a conversation to see sender details.");
+          return;
+        }
+        useAppStore.setState({ sidebarHidden: !hidden });
+      }}
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      >
+        <rect x="2" y="3" width="16" height="14" rx="2" />
+        <path d="M12 3v14" />
+        {!hidden && selected && <path d="M15 5v10" strokeWidth="3" opacity=".55" />}
+      </svg>
+    </button>
   );
 }

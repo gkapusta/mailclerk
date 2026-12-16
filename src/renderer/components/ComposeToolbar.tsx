@@ -50,7 +50,7 @@ export function ComposeToolbar({
       />
       <button
         onClick={onPickFiles}
-        className="p-1.5 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        className="ml-1 border-l border-gray-200 dark:border-gray-600 p-1.5 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
         title="Attach file"
         aria-label="Attach file"
       >
@@ -63,7 +63,7 @@ export function ComposeToolbar({
           />
         </svg>
       </button>
-      <span className="text-xs text-gray-500 dark:text-gray-400">Cmd+Enter to send</span>
+
       {availableSignatures.length > 0 && (
         <select
           value={activeSignatureId ?? ""}

@@ -1,5 +1,5 @@
 import { createMessage } from "./llm-service";
-import { getFeatureModelConfig } from "../ipc/settings.ipc";
+import { getConfig, getFeatureModelConfig } from "../ipc/settings.ipc";
 import { getEmailsByThread, getThreadSummary, saveThreadSummary, stripHtmlForSearch } from "../db";
 import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedEmail } from "../../shared/prompt-safety";
 import { createLogger } from "./logger";
@@ -8,7 +8,7 @@ const log = createLogger("thread-summary");
 
 const SYSTEM_PROMPT = `You summarize email threads for a busy reader scanning their inbox.
 
-Write ONE line of at most 20 words: what the thread is about and where it stands now (what is being asked, decided, or waited on). No preamble, no quotes, no trailing period needed. Write in the thread's language.`;
+Write ONE line of at most 20 words: lead with who owes the next action and an explicit deadline when present. Otherwise state the decision or what is pending. Never invent dates or commitments. No preamble, no quotes, no trailing period needed. Write in the thread's language.`;
 
 // The newest messages carry the current state; older ones only add context.
 const MAX_MESSAGES = 6;
@@ -20,17 +20,37 @@ const inFlight = new Map<string, Promise<string | null>>();
  * One-line summary of a thread, cached until the thread's newest email
  * changes. Returns null for a thread with no local emails.
  */
-export function getThreadSummaryLine(accountId: string, threadId: string): Promise<string | null> {
-  const key = `${accountId}:${threadId}`;
+export function getThreadSummaryLine(
+  accountId: string,
+  threadId: string,
+  trigger: "background" | "open" | "explicit" = "background",
+): Promise<string | null> {
+  const mode = getConfig().summaryMode;
+  if (mode === "off" || (mode === "manual" && trigger !== "explicit")) return Promise.resolve(null);
+  const emails = getEmailsByThread(threadId, accountId);
+  const latest = emails.at(-1);
+  if (!latest) return Promise.resolve(null);
+  if (
+    trigger !== "explicit" &&
+    (latest.analysis?.classification?.labels.some((l) =>
+      ["newsletter", "receipt", "cold_outreach"].includes(l),
+    ) ||
+      (emails.length < 3 && stripHtmlForSearch(latest.body ?? "").length < 1200))
+  )
+    return Promise.resolve(null);
+  const key = accountId + ":" + threadId + ":" + latest.id;
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const promise = summarize(accountId, threadId).finally(() => inFlight.delete(key));
+  const promise = summarize(accountId, threadId, emails).finally(() => inFlight.delete(key));
   inFlight.set(key, promise);
   return promise;
 }
 
-async function summarize(accountId: string, threadId: string): Promise<string | null> {
-  const emails = getEmailsByThread(threadId, accountId);
+async function summarize(
+  accountId: string,
+  threadId: string,
+  emails: ReturnType<typeof getEmailsByThread>,
+): Promise<string | null> {
   const latest = emails.at(-1);
   if (!latest) return null;
 

@@ -1,3 +1,4 @@
+import { modalOpen } from "../commands";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useAppStore, type UndoSendItem } from "../store";
 
@@ -7,124 +8,65 @@ const cancelHandlers = new Map<string, () => void>();
 
 function UndoSendToastItem({ item }: { item: UndoSendItem }) {
   const removeUndoSend = useAppStore((s) => s.removeUndoSend);
-  const [sendError, setSendError] = useState<string | null>(null);
-  const sendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sentRef = useRef(false);
-
-  const doSend = useCallback(async () => {
-    if (sentRef.current) return;
-    sentRef.current = true;
-
-    try {
-      const response = await window.api.compose.send(item.sendOptions);
-      if (!response.success) {
-        setSendError(response.error);
-        sentRef.current = false;
-        return;
-      }
-
-      // Replace the optimistic "pending-*" email with the real Gmail ID so
-      // background sync won't add a duplicate when it discovers the same message.
-      // Done as a single atomic setState to prevent intermediate states where the
-      // email is removed but not yet re-added (which would unmount any inline
-      // reply editor attached to it).
-      const ctx = item.composeContext;
-      if (ctx?.optimisticEmailId && response.data?.id && !response.data.queued) {
-        const state = useAppStore.getState();
-        const optimistic = state.emails.find((e) => e.id === ctx.optimisticEmailId);
-        if (optimistic) {
-          useAppStore.setState((s) => ({
-            emails: [
-              ...s.emails.filter((e) => e.id !== ctx.optimisticEmailId),
-              { ...optimistic, id: response.data!.id },
-            ],
-            // Update focusedThreadEmailId so subsequent Reply All clicks
-            // don't target the now-removed optimistic email
-            ...(s.focusedThreadEmailId === ctx.optimisticEmailId
-              ? { focusedThreadEmailId: response.data!.id }
-              : {}),
-            // Update inlineReplyToEmailId so the InlineReply component doesn't
-            // unmount when the optimistic email it's targeting gets replaced
-            ...(s.inlineReplyToEmailId === ctx.optimisticEmailId
-              ? { inlineReplyToEmailId: response.data!.id }
-              : {}),
-          }));
-        }
-      }
-    } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Failed to send");
-      sentRef.current = false;
+  const [seconds, setSeconds] = useState(() =>
+    Math.ceil((item.scheduledAt + item.delayMs - Date.now()) / 1000),
+  );
+  const pending = useRef(false);
+  const handleUndo = useCallback(async () => {
+    if (pending.current) return;
+    const state = useAppStore.getState();
+    if (state.composeState?.isOpen && !state.composeState.restoredDraft?.skipAutoFocus) {
+      state.setNotice("Close the current draft before undoing a send.");
       return;
     }
-    if (item.archiveThreadId) {
-      // Optimistically remove the thread from the local store. The IPC handler
-      // only broadcasts sync:emails-removed in the online-success path, so we
-      // can't rely on it for offline mode or the queued path.
-      // Use removeEmailsAndAdvance (not removeEmails) when the archived thread
-      // is currently selected — otherwise split view keeps the now-stale
-      // selection and shows a blank detail pane.
-      const archiveThreadId = item.archiveThreadId;
-      const accountId = item.sendOptions.accountId;
-      const state = useAppStore.getState();
-      const threadEmailIds = state.emails
-        .filter((e) => e.threadId === archiveThreadId && e.accountId === accountId)
-        .map((e) => e.id);
-      if (threadEmailIds.length > 0) {
-        if (state.selectedThreadId === archiveThreadId) {
-          state.removeEmailsAndAdvance(threadEmailIds, null, null);
-        } else {
-          state.removeEmails(threadEmailIds);
+    pending.current = true;
+    try {
+      const result = await window.api.outbox.undo(item.id);
+      if (!result.success || !result.data) {
+        state.setNotice("Could not undo. Check Outbox or Sent.");
+        return;
+      }
+      const ctx = item.composeContext;
+      if (ctx) {
+        const store = useAppStore.getState();
+        if (store.isInlineReplyOpen) store.setInlineReplyOpen(false);
+        reconcileDelivery(item.id);
+        if (store.currentAccountId && store.currentAccountId !== item.sendOptions.accountId)
+          store.setCurrentAccountId(item.sendOptions.accountId);
+        if (ctx.threadId) {
+          store.setSelectedThreadId(ctx.threadId);
         }
+        if (ctx.replyToEmailId) {
+          store.setSelectedEmailId(ctx.replyToEmailId);
+        }
+        store.setViewMode("full");
+        const missingTarget =
+          ctx.mode !== "new" &&
+          !useAppStore.getState().emails.some((e) => e.id === ctx.replyToEmailId);
+        store.openCompose(
+          missingTarget ? "new" : ctx.mode,
+          missingTarget ? undefined : ctx.replyToEmailId,
+          {
+            delivery: {
+              ...item.sendOptions,
+              attachments: result.data.attachments,
+              prepared: missingTarget,
+            },
+            bodyHtml: missingTarget ? (item.sendOptions.bodyHtml ?? ctx.bodyHtml) : ctx.bodyHtml,
+            bodyText: ctx.bodyText,
+            to: ctx.to,
+            cc: ctx.cc,
+            bcc: ctx.bcc,
+            subject: ctx.subject,
+          },
+        );
       }
-      window.api.emails
-        .archiveThread(archiveThreadId, accountId)
-        .catch((err: unknown) => console.error("[Send & Archive] archive failed", err));
+    } catch {
+      state.setNotice("Could not undo. Check Outbox.");
+    } finally {
+      pending.current = false;
     }
-    cancelHandlers.delete(item.id);
-    removeUndoSend(item.id);
-  }, [item, removeUndoSend]);
-
-  const handleUndo = useCallback(() => {
-    if (sendTimerRef.current) clearTimeout(sendTimerRef.current);
-    sentRef.current = true; // prevent race
-    cancelHandlers.delete(item.id);
-
-    // Reopen compose with the draft content so the user can edit and re-send
-    const ctx = item.composeContext;
-    if (ctx) {
-      const store = useAppStore.getState();
-      // Remove the optimistic "sent" email from the store. On the error path
-      // the send already ran (and failed), so focusedThreadEmailId /
-      // inlineReplyToEmailId may point at the optimistic ID; null them in the
-      // same setState as the removal to avoid a render that observes a
-      // dangling reference, matching the doSend success path above.
-      if (ctx.optimisticEmailId) {
-        const optimisticId = ctx.optimisticEmailId;
-        useAppStore.setState((s) => ({
-          emails: s.emails.filter((e) => e.id !== optimisticId),
-          ...(s.focusedThreadEmailId === optimisticId ? { focusedThreadEmailId: null } : {}),
-          ...(s.inlineReplyToEmailId === optimisticId ? { inlineReplyToEmailId: null } : {}),
-        }));
-      }
-      if (ctx.threadId) {
-        store.setSelectedThreadId(ctx.threadId);
-      }
-      if (ctx.replyToEmailId) {
-        store.setSelectedEmailId(ctx.replyToEmailId);
-      }
-      store.setViewMode("full");
-      store.openCompose(ctx.mode, ctx.replyToEmailId, {
-        bodyHtml: ctx.bodyHtml,
-        bodyText: ctx.bodyText,
-        to: ctx.to,
-        cc: ctx.cc,
-        bcc: ctx.bcc,
-        subject: ctx.subject,
-      });
-    }
-
-    removeUndoSend(item.id);
-  }, [item, removeUndoSend]);
+  }, [item]);
 
   // Register cancel handler so parent / keyboard shortcut can trigger undo
   useEffect(() => {
@@ -135,42 +77,47 @@ function UndoSendToastItem({ item }: { item: UndoSendItem }) {
   }, [item.id, handleUndo]);
 
   useEffect(() => {
-    const endTime = item.scheduledAt + item.delayMs;
-    const remaining = Math.max(0, endTime - Date.now());
-
-    sendTimerRef.current = setTimeout(() => {
-      doSend();
-    }, remaining);
-
-    return () => {
-      if (sendTimerRef.current) clearTimeout(sendTimerRef.current);
+    const tick = () => {
+      const left = item.scheduledAt + item.delayMs - Date.now();
+      if (left <= 0) removeUndoSend(item.id);
+      else setSeconds(Math.ceil(left / 1000));
     };
-  }, [item, doSend]);
-
+    const timer = setInterval(tick, 200);
+    return () => clearInterval(timer);
+  }, [item, removeUndoSend]);
   return (
-    <div className="bg-gray-900 dark:bg-gray-700 text-white rounded-lg shadow-lg flex items-center justify-between px-4 py-3 min-w-[280px]">
-      <span className="text-sm">
-        {sendError ? <span className="text-red-400">{sendError}</span> : "Message sent."}
+    <div
+      role="status"
+      className="flex items-center gap-6 rounded-xl bg-gray-900 px-4 py-3 text-sm text-white shadow-lg dark:bg-gray-700"
+    >
+      <span className="max-w-60 truncate">
+        Queued · {item.sendOptions.subject || item.recipients}
       </span>
-      {!sentRef.current && !sendError && (
-        <button
-          onClick={handleUndo}
-          className="ml-4 text-sm font-medium text-blue-400 hover:text-blue-300 transition-colors flex-shrink-0"
-          title={navigator.platform.includes("Mac") ? "Cmd+Z" : "Ctrl+Z"}
-        >
-          Undo
-        </button>
-      )}
-      {sendError && (
-        <button
-          onClick={handleUndo}
-          className="ml-4 text-sm font-medium text-blue-400 hover:text-blue-300 transition-colors flex-shrink-0"
-        >
-          Edit
-        </button>
-      )}
+      <button
+        className="font-medium text-blue-300 tabular-nums"
+        title="Undo send (⌘Z)"
+        onClick={handleUndo}
+      >
+        Undo · {seconds}s
+      </button>
     </div>
   );
+}
+
+export function reconcileDelivery(id: string, gmailId?: string) {
+  const old = "pending-" + id;
+  useAppStore.setState((s) => ({
+    undoSendQueue: s.undoSendQueue.filter((item) => item.id !== id),
+    emails: s.emails.flatMap((e) =>
+      e.id !== old
+        ? [e]
+        : gmailId && !s.emails.some((real) => real.id === gmailId && real.accountId === e.accountId)
+          ? [{ ...e, id: gmailId }]
+          : [],
+    ),
+    ...(s.focusedThreadEmailId === old ? { focusedThreadEmailId: gmailId ?? null } : {}),
+    ...(s.inlineReplyToEmailId === old ? { inlineReplyToEmailId: gmailId ?? null } : {}),
+  }));
 }
 
 export function UndoSendToast() {
@@ -181,6 +128,14 @@ export function UndoSendToast() {
     if (undoSendQueue.length === 0) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        useAppStore.getState().showSettings ||
+        modalOpen() ||
+        e.defaultPrevented ||
+        (e.target instanceof HTMLElement &&
+          (e.target.isContentEditable || e.target.closest("input,textarea,[role=dialog]")))
+      )
+        return;
       if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
         const queue = useAppStore.getState().undoSendQueue;
         if (queue.length === 0) return;

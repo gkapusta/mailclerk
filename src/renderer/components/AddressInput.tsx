@@ -1,3 +1,5 @@
+import { splitAddressList } from "../../shared/utils/address-parsing";
+import { extractAddress } from "../../shared/reply-recipients";
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { IpcResponse, ContactSuggestion } from "../../shared/types";
 
@@ -93,6 +95,7 @@ export function AddressInput({
       if (!value.some((v) => v.toLowerCase() === suggestion.email.toLowerCase())) {
         onChange([...value, suggestion.email]);
       }
+      setInvalid(false);
       onSuggestionSelected?.(suggestion);
       setInputValue("");
       setSuggestions([]);
@@ -105,13 +108,25 @@ export function AddressInput({
     [value, onChange, inputRef, onSuggestionSelected],
   );
 
-  const addTypedValue = useCallback(() => {
-    const email = inputValue.trim();
-    if (email && !value.some((v) => v.toLowerCase() === email.toLowerCase())) {
-      onChange([...value, email]);
-    }
-    setInputValue("");
-  }, [inputValue, value, onChange]);
+  const [invalid, setInvalid] = useState(false);
+  const addTypedValue = useCallback(
+    (text = inputValue) => {
+      const entries = splitAddressList(text, true).map(extractAddress);
+      const bad = entries.filter((a) => !/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(a));
+      const seen = new Set(value.map((v) => extractAddress(v).toLowerCase()));
+      const next = [...value];
+      for (const email of entries)
+        if (!bad.includes(email) && !seen.has(email.toLowerCase())) {
+          seen.add(email.toLowerCase());
+          next.push(email);
+        }
+      if (next.length !== value.length) onChange(next);
+      setInputValue(bad.join(", "));
+      setInvalid(!!bad.length);
+      return !bad.length;
+    },
+    [value, inputValue, onChange],
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // Autocomplete navigation
@@ -128,13 +143,15 @@ export function AddressInput({
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setShowSuggestions(false);
         setSelectedIndex(-1);
         return;
       }
       if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && selectedIndex >= 0) {
-        e.preventDefault();
         const isTab = e.key === "Tab";
+        if (!isTab || onTab) e.preventDefault();
+        if (isTab) isTabNavigating.current = true;
         selectSuggestion(suggestions[selectedIndex], !isTab);
         if (isTab && onTab) {
           isTabNavigating.current = true;
@@ -145,12 +162,13 @@ export function AddressInput({
     }
 
     // Default address input behavior
-    if (e.key === "Enter" || e.key === ",") {
+    if (e.key === "Enter" || e.key === "," || e.key === ";") {
       e.preventDefault();
       addTypedValue();
     } else if (e.key === "Tab" && !e.shiftKey) {
+      if (!onTab) return;
       e.preventDefault();
-      addTypedValue();
+      if (!addTypedValue()) return;
       if (onTab) {
         isTabNavigating.current = true;
         onTab();
@@ -280,7 +298,25 @@ export function AddressInput({
           ref={inputRef}
           type="text"
           value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
+          data-recipient
+          aria-label={label}
+          aria-invalid={invalid}
+          data-autocomplete={showSuggestions && suggestions.length > 0 ? "open" : undefined}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData("text");
+            if (!/[,;\n<>]/.test(text)) return;
+            e.preventDefault();
+            const el = e.currentTarget;
+            addTypedValue(
+              inputValue.slice(0, el.selectionStart ?? 0) +
+                text +
+                inputValue.slice(el.selectionEnd ?? inputValue.length),
+            );
+          }}
+          onChange={(e) => {
+            setInputValue(e.target.value);
+            setInvalid(false);
+          }}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           placeholder={value.length === 0 ? placeholder : ""}
@@ -288,6 +324,11 @@ export function AddressInput({
           className="flex-1 min-w-[120px] text-sm dark:text-gray-100 dark:placeholder-gray-400 bg-transparent"
           style={{ outline: "none", border: "none", boxShadow: "none" }}
         />
+        {invalid && (
+          <span role="alert" className="text-xs text-red-500">
+            Check the email address
+          </span>
+        )}
       </div>
 
       {/* Autocomplete dropdown */}

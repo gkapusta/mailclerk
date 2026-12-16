@@ -589,6 +589,31 @@ const NUMBERED_MIGRATIONS: Migration[] = [
       db.exec("DROP INDEX IF EXISTS idx_emails_date");
     },
   },
+  {
+    version: 19,
+    name: "durable_delivery",
+    up(db) {
+      for (const table of ["outbox", "scheduled_messages"]) {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!cols.length) continue;
+        if (!cols.some((c) => c.name === "delivery"))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN delivery TEXT`);
+        if (table === "outbox" && !cols.some((c) => c.name === "due_at"))
+          db.exec("ALTER TABLE outbox ADD COLUMN due_at INTEGER NOT NULL DEFAULT 0");
+      }
+    },
+  },
+  {
+    version: 20,
+    name: "rich_draft_content",
+    up(db) {
+      for (const table of ["drafts", "local_drafts"]) {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (cols.length && !cols.some((c) => c.name === "rich_content"))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN rich_content TEXT`);
+      }
+    },
+  },
 ];
 
 function runNumberedMigrations(db: DatabaseInstance): void {

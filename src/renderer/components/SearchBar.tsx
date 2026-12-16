@@ -1,3 +1,4 @@
+import { searchAccounts, loadRemotePage } from "../utils/remote-search";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useAppStore } from "../store";
 import type { IpcResponse, DashboardEmail } from "../../shared/types";
@@ -99,7 +100,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     setActiveSearch,
     setViewMode,
     setRemoteSearchResults,
-    setRemoteSearchError,
+
     setCurrentSplitId,
   } = useAppStore.getState();
   const currentAccountId = useAppStore((state) => state.currentAccountId);
@@ -134,7 +135,8 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   // Focus input when opened
   useEffect(() => {
     if (isOpen && inputRef.current) {
-      inputRef.current.focus();
+      const id = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => cancelAnimationFrame(id);
     }
   }, [isOpen]);
 
@@ -186,7 +188,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   // debounce than local because each call is a Gmail roundtrip and fetches
   // messages that are not cached yet.
   useEffect(() => {
-    if (!isOpen || !query.trim() || !currentAccountId || !isOnline) {
+    if (!isOpen || !query.trim() || !isOnline) {
       setRemoteResults([]);
       setIsSearchingRemote(false);
       return;
@@ -196,23 +198,23 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     const timer = setTimeout(async () => {
       setIsSearchingRemote(true);
       try {
-        const response: IpcResponse<{ emails: DashboardEmail[] }> =
-          await window.api.emails.searchRemote(query, currentAccountId, 10);
+        const ids = currentAccountId ? [currentAccountId] : accounts.map((a) => a.id);
+        const { emails } = await searchAccounts(query, ids, 10);
         if (cancelled) return;
         setRemoteResults(
-          response.success
-            ? response.data.emails.map((e) => ({
-                id: e.id,
-                threadId: e.threadId,
-                accountId: e.accountId ?? currentAccountId,
-                subject: e.subject,
-                from: e.from,
-                to: e.to,
-                date: e.date,
-                snippet: e.snippet ?? "",
-                rank: 0,
-              }))
-            : [],
+          emails
+            .slice(0, 10)
+            .map((e) => ({
+              id: e.id,
+              threadId: e.threadId,
+              accountId: e.accountId,
+              subject: e.subject,
+              from: e.from,
+              to: e.to,
+              date: e.date,
+              snippet: e.snippet ?? "",
+              rank: 0,
+            })),
         );
       } catch (error) {
         // Non-fatal: the dropdown still shows local results
@@ -226,7 +228,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, currentAccountId, isOnline, isOpen]);
+  }, [query, currentAccountId, isOnline, isOpen, accounts]);
 
   // Perform full Gmail search and show results (local + remote in parallel).
   // In unified ("all inboxes") mode, currentAccountId is null and we fan out
@@ -270,66 +272,8 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
         console.error("Local search result processing failed:", error);
       });
 
-    // Fire remote search (slow) across every target account in parallel.
-    // Pagination is per-account, so when fanning out across multiple accounts
-    // we don't expose a nextPageToken — users can refine the query for more results.
     if (isOnline) {
-      type RemoteOutcome =
-        | { ok: true; emails: DashboardEmail[]; next: string | undefined }
-        | { ok: false; error: string };
-      Promise.all(
-        targetAccountIds.map(
-          (accountId): Promise<RemoteOutcome> =>
-            window.api.emails
-              // A single account can page through additional results. Fetch
-              // the first screen promptly instead of waiting for 500 bodies.
-              .searchRemote(query, accountId, targetAccountIds.length === 1 ? 50 : 500)
-              .then(
-                (
-                  response: IpcResponse<{
-                    emails: DashboardEmail[];
-                    nextPageToken?: string;
-                  }>,
-                ): RemoteOutcome => {
-                  if (response.success) {
-                    return {
-                      ok: true,
-                      emails: response.data.emails,
-                      next: response.data.nextPageToken,
-                    };
-                  }
-                  return { ok: false, error: response.error || "Gmail search failed" };
-                },
-              )
-              .catch(
-                (err: unknown): RemoteOutcome => ({
-                  ok: false,
-                  error: err instanceof Error ? err.message : "Gmail search failed",
-                }),
-              ),
-        ),
-      )
-        .then((results) => {
-          if (!isCurrentSearch()) return;
-          const successes = results.filter((r): r is Extract<RemoteOutcome, { ok: true }> => r.ok);
-          if (successes.length === 0) {
-            const firstError = results.find(
-              (r): r is Extract<RemoteOutcome, { ok: false }> => !r.ok,
-            );
-            setRemoteSearchError(firstError ? firstError.error : "Gmail search failed");
-            return;
-          }
-          setRemoteSearchResults(mergeUniqueById(successes.map((r) => r.emails)));
-          useAppStore
-            .getState()
-            .setRemoteSearchNextPageToken(
-              targetAccountIds.length === 1 ? (successes[0].next ?? null) : null,
-            );
-        })
-        .catch((error: unknown) => {
-          if (!isCurrentSearch()) return;
-          setRemoteSearchError(error instanceof Error ? error.message : "Gmail search failed");
-        });
+      void loadRemotePage();
     } else {
       setRemoteSearchResults([]);
     }
@@ -340,7 +284,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
     isOnline,
     setActiveSearch,
     setRemoteSearchResults,
-    setRemoteSearchError,
+
     setCurrentSplitId,
     onClose,
   ]);
@@ -414,12 +358,17 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
   const footerHint =
     selectedIndex >= 0 && selectedIndex < displayResults.length
       ? "Enter to open"
-      : "Enter to search all mail";
+      : "Search all mail";
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search mail"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20"
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
 

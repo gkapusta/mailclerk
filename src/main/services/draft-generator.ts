@@ -62,7 +62,7 @@ export class DraftGenerator {
     email: Email,
     analysis: AnalysisResult,
     eaConfig?: EAConfig,
-    options?: { enableSenderLookup?: boolean; userEmail?: string },
+    options?: { enableSenderLookup?: boolean; userEmail?: string; calendaringPrompt?: string },
   ): Promise<GeneratedDraftResponse> {
     const cc: string[] = [];
 
@@ -75,8 +75,8 @@ export class DraftGenerator {
     let calendaringResult;
     let senderContext = "";
 
-    // Look up sender information from extension cache if enabled (enabled by default)
-    const enableSenderLookup = options?.enableSenderLookup ?? true;
+    // Look up sender information from extension cache if enabled
+    const enableSenderLookup = options?.enableSenderLookup ?? false;
     if (enableSenderLookup) {
       const senderEmail = this.extractSenderEmail(email.from);
       const cached = await getEnrichmentBySenderLazy(senderEmail, "web-search");
@@ -96,17 +96,25 @@ ${profile.summary}
     if (eaConfig?.enabled && eaConfig.email) {
       const calAgent = new CalendaringAgent(
         this.calendaringModel,
-        undefined,
+        options?.calendaringPrompt,
         this.calendaringProvider,
       );
       calendaringResult = await calAgent.analyze(email);
 
       if (calendaringResult.hasSchedulingContext && calendaringResult.action === "defer_to_ea") {
         // Format EA as "Name <email>" if name is available, otherwise just "email"
-        if (eaConfig.name) {
-          cc.push(`${quoteDisplayName(eaConfig.name)} <${eaConfig.email}>`);
-        } else {
-          cc.push(eaConfig.email);
+        if (
+          ![email.from, ...cc].some(
+            (address) =>
+              this.extractSenderEmail(address).toLowerCase() ===
+              eaConfig.email?.trim().toLowerCase(),
+          )
+        ) {
+          if (eaConfig.name) {
+            cc.push(`${quoteDisplayName(eaConfig.name)} <${eaConfig.email}>`);
+          } else {
+            cc.push(eaConfig.email);
+          }
         }
         const deferralLanguage = calAgent.generateEADeferralLanguage(eaConfig);
         calendaringContext = `
@@ -162,7 +170,7 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
     let recipientContext = "";
 
     // Look up recipient information from extension cache
-    const enableSenderLookup = options?.enableSenderLookup ?? true;
+    const enableSenderLookup = options?.enableSenderLookup ?? false;
     if (enableSenderLookup) {
       for (const recipient of to) {
         const recipientEmail = this.extractSenderEmail(recipient);
@@ -219,7 +227,7 @@ ${instructions}`,
     let recipientContext = "";
 
     // Look up original sender info from extension cache
-    const enableSenderLookup = options?.enableSenderLookup ?? true;
+    const enableSenderLookup = options?.enableSenderLookup ?? false;
     if (enableSenderLookup) {
       const senderEmail = this.extractSenderEmail(email.from);
       const cached = await getEnrichmentBySenderLazy(senderEmail, "web-search");

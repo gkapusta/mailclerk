@@ -1,3 +1,6 @@
+import { snapshotAttachments } from "../services/outbox-service";
+import { draftBodyToHtml } from "../../shared/draft-utils";
+import type { DraftContent } from "../../shared/types";
 import { ipcMain } from "electron";
 import { createMessage } from "../services/llm-service";
 import {
@@ -24,6 +27,7 @@ import { createLogger } from "../services/logger";
 const log = createLogger("drafts-ipc");
 
 export function registerDraftsIpc(): void {
+  const activeSaves = new Map<string, symbol>();
   // Save an edited draft
   ipcMain.handle(
     "drafts:save",
@@ -36,7 +40,9 @@ export function registerDraftsIpc(): void {
         to,
         cc,
         bcc,
+        rich,
       }: {
+        rich?: DraftContent;
         emailId: string;
         body: string;
         composeMode?: string;
@@ -46,8 +52,21 @@ export function registerDraftsIpc(): void {
       },
     ): Promise<IpcResponse<void>> => {
       try {
+        activeSaves.delete(emailId);
         if (body) {
-          saveDraftAndSync(emailId, body, "edited", cc, bcc, composeMode, to);
+          if (rich?.attachments?.some((a) => a.path)) {
+            const token = Symbol();
+            activeSaves.set(emailId, token);
+            try {
+              rich.attachments = await snapshotAttachments(rich.attachments);
+            } catch (error) {
+              if (activeSaves.get(emailId) === token) activeSaves.delete(emailId);
+              throw error;
+            }
+            if (activeSaves.get(emailId) !== token) return { success: true, data: undefined };
+            activeSaves.delete(emailId);
+          }
+          saveDraftAndSync(emailId, body, "edited", cc, bcc, composeMode, to, rich);
         } else {
           // Extract Gmail draft ID synchronously before deleting local record
           const email = getEmail(emailId);
@@ -140,7 +159,17 @@ FORMATTING: Write plain text paragraphs separated by blank lines. Do NOT use HTM
         const refinedDraft = textBlock.text.trim();
 
         // Save refined draft and sync to Gmail
-        saveDraftAndSync(emailId, refinedDraft, "edited");
+        const rich = email.draft?.rich;
+        saveDraftAndSync(
+          emailId,
+          refinedDraft,
+          "edited",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          rich ? { ...rich, bodyHtml: draftBodyToHtml(refinedDraft) } : undefined,
+        );
 
         return { success: true, data: refinedDraft };
       } catch (error) {

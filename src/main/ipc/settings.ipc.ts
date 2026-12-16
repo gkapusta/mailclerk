@@ -12,6 +12,7 @@ import {
   type SenderLookupProvider,
   type ClassifierConfig,
   DEFAULT_ANALYSIS_PROMPT,
+  LEGACY_ANALYSIS_PROMPT,
   DEFAULT_DRAFT_PROMPT,
   DEFAULT_STYLE_PROMPT,
   DEFAULT_AGENT_DRAFTER_PROMPT,
@@ -72,7 +73,11 @@ function getStore(): Store<{ config: Config }> {
           dryRun: false,
           analysisPrompt: DEFAULT_ANALYSIS_PROMPT,
           draftPrompt: DEFAULT_DRAFT_PROMPT,
-          enableSenderLookup: true,
+          enableSenderLookup: false,
+          learnFromEdits: true,
+          backgroundAnalysis: true,
+          summaryMode: "long",
+          draftScope: "important",
           senderLookupProvider: "llm" as const,
           syncDraftsToGmail: false,
           theme: "system" as const,
@@ -96,6 +101,10 @@ function getStore(): Store<{ config: Config }> {
 
 export function getConfig(): Config {
   let config = getStore().get("config");
+  if (config.enableSenderLookup === undefined) {
+    config = { ...config, enableSenderLookup: false };
+    getStore().set("config", config);
+  }
 
   // Migrate removed density values to "compact"
   if (config.inboxDensity && !["default", "compact"].includes(config.inboxDensity)) {
@@ -137,7 +146,17 @@ export function getConfig(): Config {
     getStore().set("config", config);
   }
 
-  return config;
+  if (config.analysisPrompt === LEGACY_ANALYSIS_PROMPT)
+    config.analysisPrompt = DEFAULT_ANALYSIS_PROMPT;
+  return Object.assign(
+    {
+      learnFromEdits: true,
+      backgroundAnalysis: true,
+      summaryMode: "long" as const,
+      draftScope: "important" as const,
+    },
+    config,
+  );
 }
 
 /** Get the resolved modelConfig, falling back to defaults for any missing keys. */
@@ -164,7 +183,10 @@ export function getFeatureModelConfig(
   const provider = getFeatureProvider(feature);
   const override = tier
     ? undefined
-    : (getConfig().featureModels?.[feature] ?? DEFAULT_OPENROUTER_FEATURE_MODELS[feature]);
+    : (getConfig().featureModels?.[feature] ??
+      (getModelConfig()[feature] === DEFAULT_MODEL_CONFIG[feature]
+        ? DEFAULT_OPENROUTER_FEATURE_MODELS[feature]
+        : undefined));
   return { provider, model: resolveModelId(provider, tier ?? getModelConfig()[feature], override) };
 }
 
@@ -201,17 +223,32 @@ function getLabels(): LabelDefinition[] {
   return getConfig().labels ?? DEFAULT_LABELS;
 }
 
-/** Everything EmailAnalyzer needs for triage: Jev (when configured) and the labels. */
+/** Explicit routing preferences are scoped to one mailbox and exact sender. */
+export function setSenderRule(key: string, route: "important" | "other" | "") {
+  const config = getConfig(),
+    senderRoutes = { ...config.senderRoutes };
+  if (route) senderRoutes[key] = route;
+  else delete senderRoutes[key];
+  getStore().set("config", { ...config, senderRoutes });
+  resetAnalyzer();
+  prefetchService.reset();
+}
 export function getTriageOptions(): TriageOptions {
-  return { jev: jevSettingsFrom(getClassifierConfig()), labels: getLabels() };
+  return {
+    senderRoutes: getConfig().senderRoutes,
+    jev: jevSettingsFrom(getClassifierConfig()),
+    labels: getLabels(),
+  };
 }
 
 export function getSenderLookupConfig(): {
+  enabled: boolean;
   provider: SenderLookupProvider;
   exaApiKey: string;
 } {
   const config = getConfig();
   return {
+    enabled: config.enableSenderLookup === true,
     provider: config.senderLookupProvider ?? "llm",
     exaApiKey: config.exaApiKey ?? "",
   };
@@ -333,6 +370,7 @@ export function registerSettingsIpc(): void {
         "modelConfig" in config ||
         "featureProviders" in config ||
         "featureModels" in config ||
+        "senderRoutes" in config ||
         "classifier" in config ||
         "labels" in config ||
         // Jev is enabled at analyzer construction only when a key exists

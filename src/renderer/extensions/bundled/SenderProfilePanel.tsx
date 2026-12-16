@@ -135,7 +135,8 @@ export function SenderProfilePanel({
       {!isLoading && !profile && (
         <div className="text-center py-8">
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            No profile information available
+            No saved profile. Web research runs only for mail that needs a reply when enabled in AI
+            preferences.
           </p>
         </div>
       )}

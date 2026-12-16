@@ -1,3 +1,5 @@
+import type { DraftContent } from "../shared/types";
+import type { SendMessageOptions, SendMessageResult, IpcResponse } from "../shared/types";
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
@@ -32,10 +34,12 @@ const api = {
   analysis: {
     analyze: (emailId: string): Promise<unknown> =>
       ipcRenderer.invoke("analysis:analyze", { emailId }),
-    threadSummary: (accountId: string, threadId: string): Promise<unknown> =>
-      ipcRenderer.invoke("analysis:thread-summary", { accountId, threadId }),
+    threadSummary: (accountId: string, threadId: string, explicit = false): Promise<unknown> =>
+      ipcRenderer.invoke("analysis:thread-summary", { accountId, threadId, explicit }),
     analyzeBatch: (emailIds: string[]): Promise<unknown> =>
       ipcRenderer.invoke("analysis:analyze-batch", { emailIds }),
+    routeSender: (id: string, route: string) =>
+      ipcRenderer.invoke("analysis:route-sender", id, route),
     setLabels: (emailId: string, labels: string[]): Promise<unknown> =>
       ipcRenderer.invoke("analysis:set-labels", { emailId, labels }),
     relabelInbox: (): Promise<unknown> => ipcRenderer.invoke("analysis:relabel-inbox"),
@@ -65,8 +69,9 @@ const api = {
       to?: string[],
       cc?: string[],
       bcc?: string[],
+      rich?: DraftContent,
     ): Promise<unknown> =>
-      ipcRenderer.invoke("drafts:save", { emailId, body, composeMode, to, cc, bcc }),
+      ipcRenderer.invoke("drafts:save", { emailId, body, composeMode, to, cc, bcc, rich }),
     refine: (emailId: string, currentDraft: string, critique: string): Promise<unknown> =>
       ipcRenderer.invoke("drafts:refine", { emailId, currentDraft, critique }),
     rerunAgent: (emailId: string): Promise<unknown> =>
@@ -77,27 +82,9 @@ const api = {
   // Compose operations (for sending and managing drafts)
   compose: {
     // Send a new message
-    send: (options: {
-      accountId: string;
-      from?: string;
-      to: string[];
-      cc?: string[];
-      bcc?: string[];
-      subject: string;
-      bodyText?: string;
-      bodyHtml?: string;
-      threadId?: string;
-      inReplyTo?: string;
-      references?: string;
-      attachments?: Array<{
-        filename: string;
-        path?: string;
-        content?: string;
-        mimeType: string;
-        size?: number;
-      }>;
-      recipientNames?: Record<string, string>;
-    }): Promise<unknown> => ipcRenderer.invoke("compose:send", options),
+    send: (
+      options: SendMessageOptions & { accountId: string },
+    ): Promise<IpcResponse<SendMessageResult>> => ipcRenderer.invoke("compose:send", options),
 
     getSendAsAliases: (accountId: string): Promise<unknown> =>
       ipcRenderer.invoke("compose:get-send-as-aliases", { accountId }),
@@ -946,6 +933,8 @@ const api = {
 
   // Outbox (offline message queue)
   outbox: {
+    edit: (id: string) => ipcRenderer.invoke("outbox:edit", id),
+    undo: (id: string) => ipcRenderer.invoke("outbox:undo", id),
     getStats: (accountId?: string): Promise<unknown> =>
       ipcRenderer.invoke("outbox:stats", { accountId }),
     getItems: (accountId?: string): Promise<unknown> =>

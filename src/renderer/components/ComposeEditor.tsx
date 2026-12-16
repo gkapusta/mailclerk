@@ -29,6 +29,7 @@ import { ContactMention } from "./MentionSuggestion";
 import type { Snippet } from "../../shared/types";
 
 interface ComposeEditorProps {
+  accountId?: string;
   initialContent?: string;
   quotedContent?: string; // Raw HTML of quoted email - rendered separately, not editable
   onChange: (html: string, text: string) => void;
@@ -673,6 +674,7 @@ function Toolbar({ editor }: { editor: Editor | null }) {
 }
 
 export function ComposeEditor({
+  accountId,
   initialContent = "",
   quotedContent,
   onChange,
@@ -682,16 +684,12 @@ export function ComposeEditor({
   onAddToCc,
   recipientEmail,
 }: ComposeEditorProps) {
+  const [formatting, setFormatting] = useState(false);
   const isDark = useAppStore((s) => s.resolvedTheme) === "dark";
   const snippets = useAppStore((s) => s.snippets);
   const currentAccountId = useAppStore((s) => s.currentAccountId);
   const accounts = useAppStore((s) => s.accounts);
-  // In unified ("All Inboxes") mode currentAccountId is null. Fall back to
-  // the primary account so snippets and the sender display name resolve to
-  // something sensible — the actual send account is controlled by the
-  // enclosing compose form via its own accountId prop / FromSelector.
-  const composeAccountId =
-    currentAccountId ?? accounts.find((a) => a.isPrimary)?.id ?? accounts[0]?.id ?? null;
+  const composeAccountId = accountId ?? currentAccountId ?? accounts.find((a) => a.isPrimary)?.id;
   const accountSnippets = snippets.filter((s) => s.accountId === composeAccountId);
   const currentAccountRecord = accounts.find((a) => a.id === composeAccountId);
   const senderName =
@@ -754,7 +752,8 @@ export function ComposeEditor({
     autofocus: autoFocus ? "end" : false,
     editorProps: {
       attributes: {
-        class: "prose prose-sm max-w-none focus:outline-none min-h-[100px] p-3",
+        class:
+          "prose prose-sm text-gray-800 dark:text-gray-200 font-normal leading-relaxed max-w-none focus:outline-none min-h-[100px] p-3",
       },
       // Handle paste and drop of images
       handlePaste: (view: EditorView, event: ClipboardEvent) => {
@@ -837,7 +836,19 @@ export function ComposeEditor({
     <div
       className={`border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 ${className}`}
     >
-      <Toolbar editor={editor} />
+      <div className="border-b border-gray-100 dark:border-gray-700">
+        <button
+          type="button"
+          aria-expanded={formatting}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setFormatting(!formatting)}
+          className="px-3 py-1 text-xs text-gray-500 dark:text-gray-400 hover:text-blue-500"
+          title="Toggle formatting"
+        >
+          Aa · Formatting {formatting ? "−" : "+"}
+        </button>
+        {formatting && <Toolbar editor={editor} />}
+      </div>
       <div className="dark:text-gray-100">
         <EditorContent editor={editor} />
       </div>

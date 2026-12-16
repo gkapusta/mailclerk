@@ -139,6 +139,15 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
 ];
 
 export const ClassificationSchema = z.object({
+  originalReplySource: z.enum(["jev", "llm"]).optional(),
+  originalReplyDecision: z.boolean().optional(),
+  replySource: z.enum(["jev", "llm", "user"]).optional(),
+  expectsReply: z.boolean().optional(),
+  shouldDraft: z.boolean().optional(),
+  confident: z.boolean().optional(),
+
+  evidence: z.string().optional(),
+  route: z.enum(["important", "other"]).optional(),
   /** Ids of the labels that apply (may be empty). */
   labels: z.array(z.string()),
   /** Jev's p(yes) per label id; absent when an LLM or the user decided. */
@@ -156,6 +165,7 @@ export function isRoutedToOther(
   labels: readonly LabelDefinition[],
   needsReply = false,
 ): boolean {
+  if (classification?.route) return classification.route === "other";
   if (needsReply || !classification || classification.labels.length === 0) return false;
   const applied = labels.filter((l) => classification.labels.includes(l.id));
   if (applied.some((l) => l.routing === "important")) return false;
@@ -186,7 +196,7 @@ export type DraftResult = z.infer<typeof DraftResultSchema>;
 // Default prompts
 // The user-editable analysis prompt contains only the behavioral rules.
 // The JSON output format is appended automatically by EmailAnalyzer.
-export const DEFAULT_ANALYSIS_PROMPT = `Analyze this email and decide if it requires a reply from me.
+export const LEGACY_ANALYSIS_PROMPT = `Analyze this email and decide if it requires a reply from me.
 
 NEEDS REPLY — the sender expects me to write back:
 - Direct questions addressed to me
@@ -204,6 +214,14 @@ NO REPLY NEEDED:
 - Transactional emails (order confirmations, password resets, etc.)
 - Social media notifications
 - Mailing list digests`;
+
+export const DEFAULT_ANALYSIS_PROMPT = LEGACY_ANALYSIS_PROMPT.replace(
+  "the sender expects me to write back",
+  "a written response from me is useful",
+).replace(
+  "- Newsletters, marketing, promotions",
+  "- Unsolicited sales and recruiting pitches unless invited. Keep warm introductions.\n- Newsletters, marketing, promotions",
+);
 
 // JSON format suffix appended automatically — never shown to the user
 export const ANALYSIS_JSON_FORMAT = `
@@ -549,7 +567,12 @@ export const ConfigSchema = z.object({
   calendaringPrompt: z.string().optional(),
   autoDraft: AutoDraftConfigSchema.optional(),
   agentDrafterPrompt: z.string().optional(),
-  enableSenderLookup: z.boolean().default(true),
+  senderRoutes: z.record(z.string(), z.enum(["important", "other"])).optional(),
+  learnFromEdits: z.boolean().default(true),
+  backgroundAnalysis: z.boolean().default(true),
+  summaryMode: z.enum(["long", "manual", "off"]).default("long"),
+  draftScope: z.enum(["important", "eligible"]).default("important"),
+  enableSenderLookup: z.boolean().default(false),
   // Search backend for sender lookup. "llm" lets the senderLookup feature's
   // backend search the web itself; "exa" searches via Exa and has the LLM
   // only extract the profile from the results.
@@ -655,6 +678,7 @@ export type DashboardEmail = {
     gmailDraftId?: string;
     status: "pending" | "created" | "edited";
     createdAt: number;
+    rich?: DraftContent;
     composeMode?: "reply" | "reply-all" | "forward";
     calendaringResult?: CalendaringResult;
     agentTaskId?: string; // Links to agent_conversation_mirror for trace retrieval
@@ -690,7 +714,7 @@ export const GmailDraftSchema = z.object({
 export type GmailDraft = z.infer<typeof GmailDraftSchema>;
 
 // Attachment for composing/sending (file path or buffer)
-type ComposeAttachment = {
+export type ComposeAttachment = {
   filename: string;
   mimeType: string;
   path?: string; // local file path
@@ -708,6 +732,8 @@ export type SendAsAlias = {
 
 // Options for composing a message (used internally)
 export type ComposeMessageOptions = {
+  /** Stable identity for a single delivery, including retries. */
+  messageId?: string;
   from?: string;
   to: string[];
   cc?: string[];
@@ -728,7 +754,10 @@ export type ComposeMessageOptions = {
 };
 
 // Options for sending a message (IPC)
-export type SendMessageOptions = ComposeMessageOptions;
+export type SendMessageOptions = ComposeMessageOptions & {
+  delayMs?: number;
+  archiveThreadId?: string;
+};
 
 // "Remind me if no reply" for a thread. firedAt is set once the thread was
 // moved back to the inbox because nobody replied.
@@ -745,13 +774,37 @@ export type FollowUpReminder = z.infer<typeof FollowUpReminderSchema>;
 export type SendMessageResult = {
   id: string;
   threadId: string;
-  queued?: boolean; // true if message was queued for offline sending
+  dueAt?: number;
+  queued?: boolean;
+};
+
+export type DraftContent = {
+  bodyHtml: string;
+  attachments?: ComposeAttachment[];
+  from?: string;
+  subject?: string;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
 };
 
 // Local draft stored in SQLite
 export const LocalDraftSchema = z.object({
   id: z.string(),
   accountId: z.string(),
+  attachments: z
+    .array(
+      z.object({
+        filename: z.string(),
+        mimeType: z.string(),
+        content: z.string().optional(),
+        path: z.string().optional(),
+        size: z.number().optional(),
+      }),
+    )
+    .optional(),
+  references: z.string().optional(),
+  prepared: z.boolean().optional(),
   gmailDraftId: z.string().optional(),
   threadId: z.string().optional(),
   inReplyTo: z.string().optional(),

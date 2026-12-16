@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS drafts (
   cc TEXT,
   bcc TEXT,
   compose_mode TEXT,
+  rich_content TEXT,
   to_recipients TEXT
 );
 
@@ -141,6 +142,7 @@ CREATE TABLE IF NOT EXISTS extension_enrichments (
 
 -- Local drafts for compose (offline support)
 CREATE TABLE IF NOT EXISTS local_drafts (
+  rich_content TEXT,
   id TEXT PRIMARY KEY,
   account_id TEXT NOT NULL,
   gmail_draft_id TEXT,
@@ -200,6 +202,7 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
   in_reply_to TEXT,
   references_header TEXT,
   attachments TEXT,
+  delivery TEXT,
   scheduled_at INTEGER NOT NULL,
   status TEXT DEFAULT 'scheduled',
   error_message TEXT,
@@ -225,6 +228,8 @@ CREATE TABLE IF NOT EXISTS outbox (
   in_reply_to TEXT,
   references_header TEXT,
   attachments TEXT,
+  delivery TEXT,
+  due_at INTEGER NOT NULL DEFAULT 0,
   status TEXT DEFAULT 'pending',
   error_message TEXT,
   retry_count INTEGER DEFAULT 0,

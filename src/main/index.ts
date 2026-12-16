@@ -447,12 +447,6 @@ app.whenReady().then(async () => {
     getEmailSyncService().getClientForAccount(accountId),
   );
 
-  // Set up scheduled send service client resolver and start background timer
-  scheduledSendService.setClientResolver((accountId) =>
-    getEmailSyncService().getClientForAccount(accountId),
-  );
-  scheduledSendService.start();
-
   // NOTE: outbox processing on "online" is handled by sync.ipc.ts
   // after account reconnection completes, to avoid racing against client init.
   // Startup outbox processing is also deferred to sync:init completing.
@@ -619,6 +613,7 @@ app.on("before-quit", () => {
   snoozeService.stop();
   reminderService.stop();
   scheduledSendService.stop();
+  outboxService.stop();
   emailSyncService.stopAllSync();
   calendarSyncService.stopSync();
 

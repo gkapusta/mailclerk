@@ -5,7 +5,7 @@
  * Centralizes: email lookup → auto-analysis → style context → prompt
  * assembly → DraftGenerator call → DB save.
  */
-import { getEmail, saveAnalysis } from "../db";
+import { getAccounts, getEmail, getEmailsByThread, saveAnalysis } from "../db";
 import { saveDraftAndSync } from "./gmail-draft-sync";
 import { getConfig, getFeatureModelConfig, getTriageOptions } from "../ipc/settings.ipc";
 import { getEmailSyncService } from "../ipc/sync.ipc";
@@ -13,7 +13,7 @@ import { buildStyleContext } from "./style-profiler";
 import { buildMemoryContext } from "./memory-context";
 import { EmailAnalyzer } from "./email-analyzer";
 import { DraftGenerator } from "./draft-generator";
-import { getAccounts } from "../db";
+
 import { DEFAULT_STYLE_PROMPT } from "../../shared/types";
 import { replyTargets } from "../../shared/reply-recipients";
 import type {
@@ -27,6 +27,7 @@ export interface GenerateDraftOptions {
   emailId: string;
   /** Falls back to email.accountId when omitted or empty. */
   accountId?: string;
+  background?: boolean;
   /** Optional instructions appended to the prompt (agent use-case). */
   instructions?: string;
 }
@@ -147,7 +148,11 @@ export async function generateDraftForEmail(
       analysisConfig.provider,
       getTriageOptions(),
     );
-    const analysisResult = await analyzer.analyze(emailForDraft);
+    const analysisResult = await analyzer.analyze(
+      emailForDraft,
+      getAccounts().find((a) => a.id === emailAccountId)?.email,
+      emailAccountId,
+    );
     saveAnalysis(
       emailId,
       analysisResult.needs_reply,
@@ -181,14 +186,29 @@ export async function generateDraftForEmail(
     reason: email.analysis.reason,
   };
 
-  const enableSenderLookup = config.enableSenderLookup ?? true;
+  const enableSenderLookup = config.enableSenderLookup ?? false;
   const accounts = getAccounts();
   const userEmail = accounts.find((a) => a.id === emailAccountId)?.email;
   const result = await generator.generateDraft(emailForDraft, analysis, config.ea, {
     enableSenderLookup,
+    calendaringPrompt: config.calendaringPrompt,
     userEmail,
   });
 
+  if (opts.background) {
+    const current = getEmail(emailId);
+    if (
+      !current?.analysis?.needsReply ||
+      current.draft ||
+      (current.labelIds && !current.labelIds.includes("INBOX")) ||
+      getEmailsByThread(current.threadId, emailAccountId).some(
+        (e) => e.draft || Date.parse(e.date) > Date.parse(current.date),
+      ) ||
+      getConfig().autoDraft?.enabled === false ||
+      current.analysis.classification?.shouldDraft === false
+    )
+      return result;
+  }
   saveDraftAndSync(emailId, result.body, "pending", result.cc, result.bcc);
 
   return result;
@@ -219,7 +239,7 @@ export async function generateForwardForEmail(
     recipientEmail,
   );
 
-  const enableSenderLookup = config.enableSenderLookup ?? true;
+  const enableSenderLookup = config.enableSenderLookup ?? false;
   const result = await generator.generateForward(emailForDraft, instructions, {
     enableSenderLookup,
   });

@@ -1,8 +1,11 @@
+import { extractAddress } from "../services/jev-classifier";
+import { countOutcome } from "../services/llm-service";
 import { z } from "zod";
 import { ipcMain, BrowserWindow } from "electron";
 import { EmailAnalyzer } from "../services/email-analyzer";
 import {
   getEmail,
+  setClassification,
   saveAnalysis,
   getInboxEmails,
   getAccounts,
@@ -12,7 +15,7 @@ import {
 import { prefetchService } from "../services/prefetch-service";
 import { getThreadSummaryLine } from "../services/thread-summarizer";
 import { draftLabel, type LabelDraft } from "../services/label-drafter";
-import { getConfig, getFeatureModelConfig, getTriageOptions } from "./settings.ipc";
+import { setSenderRule, getConfig, getFeatureModelConfig, getTriageOptions } from "./settings.ipc";
 import {
   type Classification,
   type IpcResponse,
@@ -103,10 +106,20 @@ export function registerAnalysisIpc(): void {
     "analysis:thread-summary",
     async (
       _,
-      { accountId, threadId }: { accountId: string; threadId: string },
+      {
+        accountId,
+        threadId,
+        explicit,
+      }: { accountId: string; threadId: string; explicit?: boolean },
     ): Promise<IpcResponse<string | null>> => {
       try {
-        return { success: true, data: await getThreadSummaryLine(accountId, threadId) };
+        const data = await getThreadSummaryLine(
+          accountId,
+          threadId,
+          explicit ? "explicit" : "open",
+        );
+        if (data) countOutcome("summaryShown");
+        return { success: true, data };
       } catch (error) {
         log.error({ err: error, thread_id: threadId }, "[Summary] Failed to summarize thread");
         return {
@@ -135,6 +148,7 @@ export function registerAnalysisIpc(): void {
           subject: email.subject,
           from: email.from,
           to: email.to,
+          cc: email.cc,
           date: email.date,
           body: email.body ?? "",
           snippet: email.snippet,
@@ -186,6 +200,7 @@ export function registerAnalysisIpc(): void {
             subject: email.subject,
             from: email.from,
             to: email.to,
+            cc: email.cc,
             date: email.date,
             body: email.body ?? "",
             snippet: email.snippet,
@@ -248,12 +263,30 @@ export function registerAnalysisIpc(): void {
         const originalNeedsReply = originalAnalysis?.needsReply ?? false;
 
         // Update the analysis in DB
-        saveAnalysis(emailId, newNeedsReply, originalAnalysis?.reason ?? "User override");
+        saveAnalysis(emailId, newNeedsReply, reason?.trim() || "Set by you", {
+          labels: [],
+          decidedBy: "user",
+          ...originalAnalysis?.classification,
+          ...(originalAnalysis?.classification?.replySource &&
+          originalAnalysis.classification.replySource !== "user"
+            ? {
+                originalReplySource: originalAnalysis.classification.replySource,
+                originalReplyDecision: originalNeedsReply,
+              }
+            : {}),
+          replySource: "user",
+          shouldDraft: newNeedsReply,
+          evidence: reason?.trim() || "Set by you",
+        });
 
         log.info(
           `[Analysis] Needs-reply overridden for ${emailId}: ${originalNeedsReply} → ${newNeedsReply}`,
         );
 
+        countOutcome("correction");
+        if (newNeedsReply && !email.draft && getConfig().autoDraft?.enabled !== false) {
+          prefetchService.forceQueueAgentDraft(emailId);
+        }
         // Learn from the override in the background (don't block the UI)
         const accountId = email.accountId ?? "default";
         const senderMatch = email.from.match(/<([^>]+)>/) ?? email.from.match(/([^\s<]+@[^\s>]+)/);
@@ -276,6 +309,7 @@ export function registerAnalysisIpc(): void {
           if (win) win.webContents.send("analysis-override:learned", payload);
         };
 
+        if (!getConfig().learnFromEdits) return { success: true, data: { analysisUpdated: true } };
         if (reason && reason.trim()) {
           // Explicit reason → save directly as promoted memory
           enqueueLearn(accountId, async () => {
@@ -329,6 +363,35 @@ export function registerAnalysisIpc(): void {
     },
   );
 
+  ipcMain.handle("analysis:route-sender", (_, id: string, value: unknown) => {
+    const email = getEmail(id),
+      parsed = z.enum(["important", "other", ""]).safeParse(value);
+    if (!email?.accountId || !parsed.success)
+      return { success: false, error: "Invalid sender or routing choice" };
+    const address = extractAddress(email.from);
+    if (!address.includes("@")) return { success: false, error: "Sender address unavailable" };
+    const route = parsed.data;
+    setSenderRule(email.accountId + ":" + address, route);
+    const rows = [
+      email,
+      ...getInboxEmails().filter(
+        (e) => e.id !== id && e.accountId === email.accountId && extractAddress(e.from) === address,
+      ),
+    ];
+    const data = rows.flatMap((e) => {
+      if (!e.analysis) return [];
+      const classification: Classification = {
+        labels: [],
+        decidedBy: "user",
+        ...e.analysis.classification,
+        route: route || undefined,
+      };
+      setClassification(e.id, classification);
+      return [{ id: e.id, analysis: { ...e.analysis, classification } }];
+    });
+    countOutcome("correction");
+    return { success: true, data };
+  });
   // The user's label choice. Stored as decidedBy "user"; the classifier
   // reads recent choices for the same sender back as sender_history.
   ipcMain.handle(
@@ -342,6 +405,7 @@ export function registerAnalysisIpc(): void {
       const classification = setLabelsOverride(emailId, parsed.data);
       if (!classification) return { success: false, error: "Email has not been analyzed yet" };
       log.info(`[Analysis] Labels set by user for ${emailId}: ${parsed.data.join(", ")}`);
+      countOutcome("correction");
       return { success: true, data: classification };
     },
   );

@@ -180,7 +180,7 @@ export class AgentCoordinator {
         prompt = `${styleContext}\n\n${prompt}`;
       }
 
-      const enableSenderLookup = config.enableSenderLookup ?? true;
+      const enableSenderLookup = config.enableSenderLookup ?? false;
       const dConfig = getFeatureModelConfig("drafts");
       const cConfig = getFeatureModelConfig("calendaring");
       const generator = new DraftGenerator(

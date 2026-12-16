@@ -178,12 +178,10 @@ function parseSnoozeText(input: string): number | null {
     const dayName = nextDayMatch[1];
     const targetDay = DAY_NAMES[dayName];
     if (targetDay !== undefined) {
-      const isNext = text.startsWith("next");
       const target = new Date(today);
       const currentDay = target.getDay();
       let diff = targetDay - currentDay;
-      if (diff <= 0 || isNext) diff += 7;
-      if (isNext && diff <= 7) diff += 0; // "next monday" when it's sunday should go to tomorrow
+      if (diff <= 0) diff += 7;
       target.setDate(target.getDate() + diff);
       target.setHours(9, 0, 0, 0);
       return target.getTime();
@@ -198,11 +196,10 @@ function parseSnoozeText(input: string): number | null {
     if (targetDay !== undefined) {
       const timeTs = parseTimeString(nextDayTimeMatch[2]);
       if (timeTs) {
-        const isNext = text.startsWith("next");
         const target = new Date(today);
         const currentDay = target.getDay();
         let diff = targetDay - currentDay;
-        if (diff <= 0 || isNext) diff += 7;
+        if (diff <= 0) diff += 7;
         target.setDate(target.getDate() + diff);
         target.setHours(timeTs.hours, timeTs.minutes, 0, 0);
         return target.getTime();
@@ -421,10 +418,12 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const options = getSnoozeOptions();
+  const [preset, setPreset] = useState(-1);
 
   // Focus the text input on mount
   useEffect(() => {
-    inputRef.current?.focus();
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
   }, []);
 
   // Close on outside click
@@ -435,7 +434,11 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
     document.addEventListener("mousedown", handleClick);
     document.addEventListener("keydown", handleKeyDown);
@@ -458,7 +461,13 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
   useEffect(() => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    setCustomDate(tomorrow.toISOString().split("T")[0]);
+    setCustomDate(
+      [
+        tomorrow.getFullYear(),
+        String(tomorrow.getMonth() + 1).padStart(2, "0"),
+        String(tomorrow.getDate()).padStart(2, "0"),
+      ].join("-"),
+    );
   }, []);
 
   const handleSnooze = async (snoozeUntil: number) => {
@@ -503,11 +512,28 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
           ref={inputRef}
           type="text"
           value={textInput}
-          onChange={(e) => setTextInput(e.target.value)}
+          onChange={(e) => {
+            setPreset(-1);
+            setTextInput(e.target.value);
+          }}
           onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              const index =
+                preset < 0
+                  ? e.key === "ArrowDown"
+                    ? 0
+                    : options.length - 1
+                  : (preset + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+              setPreset(index);
+              menuRef.current
+                ?.querySelectorAll("[data-preset]")
+                [index]?.scrollIntoView({ block: "nearest" });
+            }
             if (e.key === "Enter") {
               e.preventDefault();
-              handleTextSubmit();
+              if (preset >= 0) void handleSnooze(options[preset].getTime());
+              else handleTextSubmit();
             }
           }}
           placeholder='e.g. "2 hours", "tomorrow 3pm", "friday"'
@@ -543,11 +569,13 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
 
       {/* Preset options */}
       <div className="py-1">
-        {options.map((option) => (
+        {options.map((option, index) => (
           <button
             key={option.label}
+            data-preset
+            aria-current={index === preset}
             onClick={() => handleSnooze(option.getTime())}
-            className="w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-between"
+            className="w-full px-3 py-2 text-left aria-current:bg-blue-50 dark:aria-current:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-between"
           >
             <span className="text-sm text-gray-900 dark:text-gray-100">{option.label}</span>
             {option.sublabel && <span className="text-xs text-gray-400">{option.sublabel}</span>}

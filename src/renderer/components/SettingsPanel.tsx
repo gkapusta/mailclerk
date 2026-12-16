@@ -1,3 +1,5 @@
+import { UsageCostSection } from "./UsageCostSection";
+import { SettingsNav } from "./SettingsNav";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import DOMPurify from "dompurify";
@@ -28,8 +30,12 @@ interface SettingsPanelProps {
 
 export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const queryClient = useQueryClient();
+  const contentRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "general");
 
+  useEffect(() => {
+    contentRef.current?.scrollTo(0, 0);
+  }, [activeTab]);
   // Account management state
   const {
     accounts,
@@ -80,11 +86,7 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const [calendarLoading, setCalendarLoading] = useState(false);
 
   // General settings state
-  const [enableSenderLookup, setEnableSenderLookup] = useState(true);
-  const [syncDraftsToGmail, setSyncDraftsToGmail] = useState(false);
-  const [isSavingGeneral, setIsSavingGeneral] = useState(false);
-  // "saved" for transient success feedback, any other string is an error message
-  const [generalSaveResult, setGeneralSaveResult] = useState<string | null>(null);
+
   const [isDefaultMailApp, setIsDefaultMailApp] = useState(false);
   const [isDefaultMailAppLoading, setIsDefaultMailAppLoading] = useState(false);
   const [defaultMailAppError, setDefaultMailAppError] = useState("");
@@ -205,8 +207,7 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   useEffect(() => {
     if (generalConfig && generalConfigFresh && !generalInitialized.current) {
       generalInitialized.current = true;
-      setEnableSenderLookup(generalConfig.enableSenderLookup ?? true);
-      setSyncDraftsToGmail(generalConfig.syncDraftsToGmail ?? false);
+
       const browser = generalConfig.agentBrowser;
       if (browser) {
         setBrowserEnabled(browser.enabled);
@@ -294,29 +295,6 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
   const handleKeyboardBindingsChange = async (bindings: "superhuman" | "gmail") => {
     setKeyboardBindings(bindings);
     await window.api.settings.set({ keyboardBindings: bindings });
-  };
-
-  const handleSaveGeneral = async () => {
-    setIsSavingGeneral(true);
-    setGeneralSaveResult(null);
-    try {
-      const result = (await window.api.settings.set({
-        enableSenderLookup,
-        syncDraftsToGmail,
-      })) as { success: boolean; error?: string } | undefined;
-      if (result?.success) {
-        setGeneralSaveResult("saved");
-        // Functional clear so a later save's error can't be wiped by this timer
-        setTimeout(() => setGeneralSaveResult((v) => (v === "saved" ? null : v)), 2000);
-      } else {
-        setGeneralSaveResult(result?.error || "Could not save settings.");
-      }
-      queryClient.invalidateQueries({ queryKey: ["general-config"] });
-    } catch (error) {
-      setGeneralSaveResult(error instanceof Error ? error.message : "Could not save settings.");
-    } finally {
-      setIsSavingGeneral(false);
-    }
   };
 
   const handleSave = async () => {
@@ -582,1335 +560,364 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-        <div className="flex space-x-1 p-2 overflow-x-auto whitespace-nowrap">
-          <button
-            onClick={() => setActiveTab("general")}
-            data-active={activeTab === "general" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "general"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            General
-          </button>
-          <button
-            onClick={() => setActiveTab("accounts")}
-            data-active={activeTab === "accounts" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "accounts"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Accounts
-          </button>
-          <button
-            onClick={() => setActiveTab("calendar")}
-            data-active={activeTab === "calendar" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "calendar"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Calendar
-          </button>
-          <button
-            onClick={() => setActiveTab("splits")}
-            data-active={activeTab === "splits" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "splits"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Splits
-          </button>
-          <button
-            onClick={() => setActiveTab("labels")}
-            data-active={activeTab === "labels" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "labels"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Labels
-          </button>
-          <button
-            onClick={() => setActiveTab("snippets")}
-            data-active={activeTab === "snippets" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "snippets"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Snippets
-          </button>
-          <button
-            onClick={() => setActiveTab("signatures")}
-            data-active={activeTab === "signatures" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "signatures"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Signatures
-          </button>
-          <button
-            onClick={() => setActiveTab("prompts")}
-            data-active={activeTab === "prompts" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "prompts"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Prompts
-          </button>
-          <button
-            onClick={() => setActiveTab("style")}
-            data-active={activeTab === "style" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "style"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Writing Style
-          </button>
-          <button
-            onClick={() => setActiveTab("assistant")}
-            data-active={activeTab === "assistant" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "assistant"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Executive Assistant
-          </button>
-          <button
-            onClick={() => setActiveTab("memories")}
-            data-active={activeTab === "memories" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "memories"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            AI Memories
-          </button>
-          <button
-            onClick={() => setActiveTab("queue")}
-            data-active={activeTab === "queue" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "queue"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Queue
-            {prefetchProgress.status === "running" && (
-              <span className="ml-2 inline-flex items-center justify-center w-5 h-5 text-xs font-bold text-white bg-blue-600 dark:bg-blue-500 rounded-full">
-                {prefetchProgress.queueLength}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab("agents")}
-            data-active={activeTab === "agents" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "agents"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Agents
-          </button>
-          <button
-            onClick={() => setActiveTab("extensions")}
-            data-active={activeTab === "extensions" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "extensions"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            Extensions
-          </button>
-          <button
-            onClick={() => setActiveTab("usage")}
-            data-active={activeTab === "usage" ? "true" : undefined}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-              activeTab === "usage"
-                ? "bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300"
-                : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-            }`}
-          >
-            AI Usage
-          </button>
-        </div>
-      </div>
+      <div className="flex flex-1 min-h-0">
+        <SettingsNav active={activeTab} change={setActiveTab} />
+        <div
+          className="flex-1 min-w-0 overflow-y-auto p-6 text-gray-800 dark:text-gray-100"
+          ref={contentRef}
+        >
+          {generalConfig && generalConfigFresh && (
+            <div hidden={activeTab !== "ai"} className="max-w-3xl mx-auto">
+              <AiSettingsSection config={generalConfig} />
+            </div>
+          )}
+          {activeTab === "ai" && !generalConfigFresh && (
+            <p>{generalConfigLoadError ? "Could not load preferences." : "Loading preferences…"}</p>
+          )}
+          {activeTab === "general" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  General Settings
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Choose how your inbox looks, how shortcuts work and what happens when you send.
+                </p>
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
-        {activeTab === "general" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                General Settings
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Configure how MailClerk generates draft replies.
-              </p>
-
-              {/* Appearance / Theme Toggle */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="mb-3">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">Appearance</h3>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    Choose your preferred color theme.
-                  </p>
-                </div>
-                <div className="flex space-x-2">
-                  <button
-                    onClick={() => handleThemeChange("light")}
-                    data-active={themePreference === "light" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      themePreference === "light"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Light
-                  </button>
-                  <button
-                    onClick={() => handleThemeChange("dark")}
-                    data-active={themePreference === "dark" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      themePreference === "dark"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Dark
-                  </button>
-                  <button
-                    onClick={() => handleThemeChange("system")}
-                    data-active={themePreference === "system" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      themePreference === "system"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    System
-                  </button>
-                </div>
-              </div>
-
-              {/* Inbox Density */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="mb-3">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">Inbox Density</h3>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    Control how much space each email takes in the inbox list.
-                  </p>
-                </div>
-                <div className="flex space-x-2">
-                  <button
-                    onClick={() => handleDensityChange("default")}
-                    data-active={inboxDensity === "default" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      inboxDensity === "default"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Default
-                  </button>
-                  <button
-                    onClick={() => handleDensityChange("compact")}
-                    data-active={inboxDensity === "compact" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      inboxDensity === "compact"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Compact
-                  </button>
-                </div>
-              </div>
-
-              {/* Keyboard Bindings */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="mb-3">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                    Keyboard Shortcuts
-                  </h3>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    Choose which keyboard shortcut preset to use. Gmail adds extra bindings like o,
-                    n/p, y, z, a, and section navigation.
-                  </p>
-                </div>
-                <div className="flex space-x-2">
-                  <button
-                    onClick={() => handleKeyboardBindingsChange("superhuman")}
-                    data-active={keyboardBindings === "superhuman" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      keyboardBindings === "superhuman"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Superhuman
-                  </button>
-                  <button
-                    onClick={() => handleKeyboardBindingsChange("gmail")}
-                    data-active={keyboardBindings === "gmail" ? "true" : undefined}
-                    className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                      keyboardBindings === "gmail"
-                        ? "bg-blue-600 dark:bg-blue-500 text-white"
-                        : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
-                    }`}
-                  >
-                    Gmail
-                  </button>
-                </div>
-              </div>
-
-              {/* Undo Send */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="mb-3">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">Undo Send</h3>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    Set a delay before emails are actually sent. During the delay you can click Undo
-                    to cancel.
-                  </p>
-                </div>
-                <div className="flex space-x-2">
-                  {[
-                    { label: "Off", value: 0 },
-                    { label: "5s", value: 5 },
-                    { label: "10s", value: 10 },
-                    { label: "15s", value: 15 },
-                    { label: "30s", value: 30 },
-                  ].map(({ label, value }) => (
+                {/* Appearance / Theme Toggle */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="mb-3">
+                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">Appearance</h3>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                      Choose your preferred color theme.
+                    </p>
+                  </div>
+                  <div className="flex space-x-2">
                     <button
-                      key={value}
-                      onClick={() => handleUndoSendDelayChange(value)}
-                      data-active={undoSendDelaySeconds === value ? "true" : undefined}
+                      onClick={() => handleThemeChange("light")}
+                      data-active={themePreference === "light" ? "true" : undefined}
                       className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                        undoSendDelaySeconds === value
+                        themePreference === "light"
                           ? "bg-blue-600 dark:bg-blue-500 text-white"
                           : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
                       }`}
                     >
-                      {label}
+                      Light
                     </button>
-                  ))}
+                    <button
+                      onClick={() => handleThemeChange("dark")}
+                      data-active={themePreference === "dark" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        themePreference === "dark"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                      }`}
+                    >
+                      Dark
+                    </button>
+                    <button
+                      onClick={() => handleThemeChange("system")}
+                      data-active={themePreference === "system" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        themePreference === "system"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                      }`}
+                    >
+                      System
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Send & Archive */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="flex items-center justify-between">
-                  <div className="pr-4">
+                {/* Inbox Density */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="mb-3">
                     <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                      Send &amp; Archive
+                      Inbox Density
                     </h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      When replying, sending also archives the conversation. New emails and forwards
-                      are unaffected.
+                      Control how much space each email takes in the inbox list.
                     </p>
                   </div>
-                  <button
-                    onClick={() => handleSendAndArchiveToggle(!sendAndArchive)}
-                    aria-label="Toggle Send and Archive"
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${
-                      sendAndArchive
-                        ? "bg-blue-600 dark:bg-blue-500"
-                        : "bg-gray-200 dark:bg-gray-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        sendAndArchive ? "translate-x-6" : "translate-x-1"
+                  <div className="flex space-x-2">
+                    <button
+                      onClick={() => handleDensityChange("default")}
+                      data-active={inboxDensity === "default" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        inboxDensity === "default"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
                       }`}
-                    />
-                  </button>
+                    >
+                      Default
+                    </button>
+                    <button
+                      onClick={() => handleDensityChange("compact")}
+                      data-active={inboxDensity === "compact" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        inboxDensity === "compact"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                      }`}
+                    >
+                      Compact
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Default Mail App */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="flex items-center justify-between">
-                  <div>
+                {/* Keyboard Bindings */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="mb-3">
                     <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                      Default Mail App
+                      Keyboard Shortcuts
                     </h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      Register MailClerk as the default handler for mailto: links. Clicking email
-                      links in other apps will open a compose window here.
+                      Choose which keyboard shortcut preset to use. Gmail adds extra bindings like
+                      o, n/p, y, z, a, and section navigation.
                     </p>
                   </div>
-                  <button
-                    role="switch"
-                    aria-checked={isDefaultMailApp}
-                    aria-label="Set as default mail app"
-                    aria-disabled={isDefaultMailAppLoading}
-                    aria-busy={isDefaultMailAppLoading}
-                    onClick={async () => {
-                      if (isDefaultMailAppLoading) return;
-                      setIsDefaultMailAppLoading(true);
-                      setDefaultMailAppError("");
-                      const desired = !isDefaultMailApp;
-                      try {
-                        await window.api.defaultMailApp.setDefault(desired);
-                        const actual = await window.api.defaultMailApp.isDefault();
-                        setIsDefaultMailApp(actual);
-                        if (actual !== desired) {
-                          setDefaultMailAppError(
-                            "Could not register as default mail app. This requires the packaged app — it won't work in dev mode.",
-                          );
-                        }
-                      } catch (e) {
-                        console.error("Failed to update default mail app setting", e);
-                        setDefaultMailAppError("Failed to update default mail app setting.");
-                      } finally {
-                        setIsDefaultMailAppLoading(false);
-                      }
-                    }}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      isDefaultMailAppLoading ? "opacity-50 cursor-not-allowed" : ""
-                    } ${
-                      isDefaultMailApp
-                        ? "bg-blue-600 dark:bg-blue-500"
-                        : "bg-gray-200 dark:bg-gray-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        isDefaultMailApp ? "translate-x-6" : "translate-x-1"
+                  <div className="flex space-x-2">
+                    <button
+                      onClick={() => handleKeyboardBindingsChange("superhuman")}
+                      data-active={keyboardBindings === "superhuman" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        keyboardBindings === "superhuman"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
                       }`}
-                    />
-                  </button>
+                    >
+                      Superhuman
+                    </button>
+                    <button
+                      onClick={() => handleKeyboardBindingsChange("gmail")}
+                      data-active={keyboardBindings === "gmail" ? "true" : undefined}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                        keyboardBindings === "gmail"
+                          ? "bg-blue-600 dark:bg-blue-500 text-white"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                      }`}
+                    >
+                      Gmail
+                    </button>
+                  </div>
                 </div>
-                {defaultMailAppError && (
-                  <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">
-                    {defaultMailAppError}
-                  </p>
-                )}
-              </div>
 
-              {generalConfig && generalConfigFresh && <AiSettingsSection config={generalConfig} />}
-
-              {/* Sender Lookup Toggle */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                      Sender Lookup
-                    </h3>
+                {/* Undo Send */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="mb-3">
+                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">Undo Send</h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      When generating a draft, search the web for information about the sender to
-                      provide better context.
+                      Set a delay before emails are actually sent. During the delay you can click
+                      Undo to cancel.
                     </p>
                   </div>
-                  <button
-                    role="switch"
-                    aria-checked={enableSenderLookup}
-                    aria-label="Enable sender lookup"
-                    onClick={() => setEnableSenderLookup(!enableSenderLookup)}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      enableSenderLookup
-                        ? "bg-blue-600 dark:bg-blue-500"
-                        : "bg-gray-200 dark:bg-gray-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        enableSenderLookup ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {enableSenderLookup && (
-                  <div className="bg-blue-50 dark:bg-blue-900/30 p-3 rounded-lg text-sm text-blue-800 dark:text-blue-300">
-                    <p className="font-medium mb-1">How it works:</p>
-                    <ul className="list-disc list-inside space-y-1">
-                      <li>Uses Claude's web search to find information about the sender</li>
-                      <li>Results are cached for the session to avoid repeated lookups</li>
-                      <li>Includes professional background and context in the draft prompt</li>
-                    </ul>
-                  </div>
-                )}
-              </div>
-
-              {/* Gmail Draft Sync Toggle */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                      Sync Drafts to Gmail
-                    </h3>
-                    <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                      Push AI-generated drafts to Gmail so they appear in other email clients.
-                    </p>
-                  </div>
-                  <button
-                    role="switch"
-                    aria-checked={syncDraftsToGmail}
-                    aria-label="Sync drafts to Gmail"
-                    onClick={() => setSyncDraftsToGmail(!syncDraftsToGmail)}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      syncDraftsToGmail
-                        ? "bg-blue-600 dark:bg-blue-500"
-                        : "bg-gray-200 dark:bg-gray-700"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        syncDraftsToGmail ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
-
-              {/* Save button — disabled until config has loaded so a failed or
-                  slow settings:get can't be overwritten with staged defaults */}
-              <div className="flex justify-end items-center gap-3">
-                {generalConfigLoadError && (
-                  <p className="text-sm text-red-600 dark:text-red-400">
-                    Could not load settings — close and reopen Settings to retry. Saving is disabled
-                    so stored settings aren't overwritten.
-                  </p>
-                )}
-                {generalSaveResult && generalSaveResult !== "saved" && (
-                  <p className="text-sm text-red-600 dark:text-red-400">{generalSaveResult}</p>
-                )}
-                <button
-                  onClick={handleSaveGeneral}
-                  disabled={isSavingGeneral || !generalConfigFresh}
-                  className={`px-6 py-2 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 ${
-                    generalSaveResult === "saved"
-                      ? "bg-green-600 dark:bg-green-500"
-                      : "bg-blue-600 dark:bg-blue-500 hover:bg-blue-700 dark:hover:bg-blue-600"
-                  }`}
-                >
-                  {isSavingGeneral
-                    ? "Saving..."
-                    : generalSaveResult === "saved"
-                      ? "Saved"
-                      : "Save Changes"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "accounts" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Connected Accounts
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Manage your connected Gmail accounts. You can add multiple accounts and switch
-                between them.
-              </p>
-
-              {accountError && (
-                <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 px-4 py-3 rounded-lg mb-4">
-                  {accountError}
-                </div>
-              )}
-
-              {/* Account list */}
-              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700 mb-6">
-                {accounts.length === 0 ? (
-                  <div className="p-6 text-center text-gray-500 dark:text-gray-400">
-                    No accounts connected. Click "Add Account" to connect your first Gmail account.
-                  </div>
-                ) : (
-                  accounts.map((account) => (
-                    <div key={account.id} className="p-4 flex items-center justify-between">
-                      <div className="flex items-center space-x-3">
-                        <div
-                          className={`w-3 h-3 rounded-full ${account.isConnected ? "bg-green-500" : "bg-gray-400 dark:bg-gray-500"}`}
-                        />
-                        <div>
-                          <div className="font-medium text-gray-900 dark:text-gray-100">
-                            {account.email}
-                          </div>
-                          <div className="text-sm text-gray-500 dark:text-gray-400">
-                            {account.isPrimary && (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-800/60 text-blue-800 dark:text-blue-200 mr-2">
-                                Primary
-                              </span>
-                            )}
-                            {account.isConnected ? "Connected" : "Disconnected"}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        {!account.isPrimary && (
-                          <button
-                            onClick={() => handleSetPrimary(account.id)}
-                            className="px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
-                          >
-                            Set as Primary
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleRemoveAccount(account.id)}
-                          className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                          title="Remove account"
-                        >
-                          <svg
-                            className="w-5 h-5"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Add account button */}
-              <button
-                onClick={handleAddAccount}
-                className="w-full py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
-              >
-                {isAddingAccount ? (
-                  <span className="flex items-center justify-center space-x-2">
-                    <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                      />
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      />
-                    </svg>
-                    <span>{addAccountPhase} — Click to cancel</span>
-                  </span>
-                ) : (
-                  "+ Add Gmail Account"
-                )}
-              </button>
-
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                Adding an account will open a Google sign-in window. You'll need to authorize
-                MailClerk to access your emails.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "calendar" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Calendar Visibility
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Choose which calendars to show in the sidebar. Only visible calendars will have
-                their events displayed.
-              </p>
-
-              {calendarLoading ? (
-                <p className="text-gray-500 dark:text-gray-400">Loading calendars...</p>
-              ) : calendars.length === 0 ? (
-                <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-600 text-center text-gray-500 dark:text-gray-400">
-                  No calendars found. Calendar sync may not have completed yet.
-                </div>
-              ) : (
-                (() => {
-                  // Group calendars by account
-                  const grouped = new Map<string, typeof calendars>();
-                  for (const cal of calendars) {
-                    const list = grouped.get(cal.accountId) ?? [];
-                    list.push(cal);
-                    grouped.set(cal.accountId, list);
-                  }
-
-                  return Array.from(grouped.entries()).map(([accountId, cals]) => (
-                    <div key={accountId} className="mb-6">
-                      <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-                        {accountEmails[accountId] ?? accountId}
-                      </h3>
-                      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700">
-                        {cals.map((cal) => (
-                          <div
-                            key={cal.calendarId}
-                            className="p-4 flex items-center justify-between"
-                          >
-                            <div className="flex items-center space-x-3">
-                              <div
-                                className="w-3 h-3 rounded-full flex-shrink-0"
-                                style={{ backgroundColor: cal.calendarColor ?? "#4285f4" }}
-                              />
-                              <span className="text-gray-900 dark:text-gray-100 text-sm">
-                                {cal.calendarName ?? cal.calendarId}
-                              </span>
-                            </div>
-                            <button
-                              onClick={() =>
-                                handleCalendarVisibility(
-                                  cal.accountId,
-                                  cal.calendarId,
-                                  !cal.visible,
-                                )
-                              }
-                              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                                cal.visible
-                                  ? "bg-blue-600 dark:bg-blue-500"
-                                  : "bg-gray-200 dark:bg-gray-700"
-                              }`}
-                            >
-                              <span
-                                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                                  cal.visible ? "translate-x-6" : "translate-x-1"
-                                }`}
-                              />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ));
-                })()
-              )}
-            </div>
-          </div>
-        )}
-
-        {activeTab === "splits" && (
-          <div className="max-w-3xl mx-auto">
-            <SplitConfigEditor />
-          </div>
-        )}
-
-        {activeTab === "snippets" && (
-          <div className="max-w-3xl mx-auto">
-            <SnippetsEditor />
-          </div>
-        )}
-
-        {activeTab === "signatures" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Email Signatures
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Create and manage email signatures. The default signature is automatically appended
-                when composing new emails.
-              </p>
-
-              {/* Signature list */}
-              {!editingSignature && (
-                <>
-                  <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700 mb-6">
-                    {signatures.length === 0 ? (
-                      <div className="p-6 text-center text-gray-500 dark:text-gray-400">
-                        No signatures yet. Click "Add Signature" to create one.
-                      </div>
-                    ) : (
-                      signatures.map((sig) => (
-                        <div key={sig.id} className="p-4 flex items-center justify-between">
-                          <div className="flex items-center space-x-3 min-w-0">
-                            <div className="min-w-0">
-                              <div className="font-medium text-gray-900 dark:text-gray-100 truncate">
-                                {sig.name || "Untitled"}
-                              </div>
-                              <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-2">
-                                {sig.isDefault && (
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300">
-                                    Default
-                                  </span>
-                                )}
-                                {sig.accountId && (
-                                  <span className="text-xs">
-                                    {accounts.find((a) => a.id === sig.accountId)?.email ??
-                                      sig.accountId}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-2 flex-shrink-0">
-                            <button
-                              onClick={() => setEditingSignature(sig)}
-                              className="px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={() => handleDeleteSignature(sig.id)}
-                              className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                              title="Delete signature"
-                            >
-                              <svg
-                                className="w-4 h-4"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={2}
-                                  d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                />
-                              </svg>
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  <button
-                    onClick={handleAddSignature}
-                    className="w-full py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
-                  >
-                    + Add Signature
-                  </button>
-                </>
-              )}
-
-              {/* Signature editor */}
-              {editingSignature && (
-                <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6 space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Signature Name
-                    </label>
-                    <input
-                      type="text"
-                      value={editingSignature.name}
-                      onChange={(e) =>
-                        setEditingSignature({ ...editingSignature, name: e.target.value })
-                      }
-                      placeholder="e.g., Work, Personal"
-                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Signature Content (HTML)
-                    </label>
-                    <textarea
-                      value={editingSignature.bodyHtml}
-                      onChange={(e) =>
-                        setEditingSignature({ ...editingSignature, bodyHtml: e.target.value })
-                      }
-                      rows={8}
-                      placeholder="<p>Best regards,<br>Your Name</p>"
-                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      You can use HTML tags for formatting (e.g., &lt;b&gt;, &lt;i&gt;, &lt;a
-                      href="..."&gt;).
-                    </p>
-                  </div>
-
-                  {/* Preview */}
-                  {editingSignature.bodyHtml.trim() && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Preview
-                      </label>
-                      <div
-                        className="p-3 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900 text-sm"
-                        dangerouslySetInnerHTML={{
-                          __html: DOMPurify.sanitize(editingSignature.bodyHtml),
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {accounts.length > 1 && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Account (optional)
-                      </label>
-                      <select
-                        value={editingSignature.accountId ?? ""}
-                        onChange={(e) =>
-                          setEditingSignature({
-                            ...editingSignature,
-                            accountId: e.target.value || undefined,
-                          })
-                        }
-                        aria-label="Signature account"
-                        className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                  <div className="flex space-x-2">
+                    {[
+                      { label: "Off", value: 0 },
+                      { label: "5s", value: 5 },
+                      { label: "10s", value: 10 },
+                      { label: "15s", value: 15 },
+                      { label: "30s", value: 30 },
+                    ].map(({ label, value }) => (
+                      <button
+                        key={value}
+                        onClick={() => handleUndoSendDelayChange(value)}
+                        data-active={undoSendDelaySeconds === value ? "true" : undefined}
+                        className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                          undoSendDelaySeconds === value
+                            ? "bg-blue-600 dark:bg-blue-500 text-white"
+                            : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                        }`}
                       >
-                        <option value="">All accounts (global)</option>
-                        {accounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.email}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                        Restrict this signature to a specific account, or leave as global.
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Send & Archive */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="flex items-center justify-between">
+                    <div className="pr-4">
+                      <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+                        Send &amp; Archive
+                      </h3>
+                      <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                        When replying, sending also archives the conversation. New emails and
+                        forwards are unaffected.
                       </p>
                     </div>
-                  )}
-
-                  <div className="flex items-center space-x-3">
                     <button
-                      onClick={() =>
-                        setEditingSignature({
-                          ...editingSignature,
-                          isDefault: !editingSignature.isDefault,
-                        })
-                      }
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                        editingSignature.isDefault
+                      role="switch"
+                      aria-label="Send and archive"
+                      aria-checked={sendAndArchive}
+                      onClick={() => handleSendAndArchiveToggle(!sendAndArchive)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${
+                        sendAndArchive
                           ? "bg-blue-600 dark:bg-blue-500"
                           : "bg-gray-200 dark:bg-gray-700"
                       }`}
                     >
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          editingSignature.isDefault ? "translate-x-6" : "translate-x-1"
+                          sendAndArchive ? "translate-x-6" : "translate-x-1"
                         }`}
                       />
                     </button>
-                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Set as default signature
-                    </span>
-                  </div>
-
-                  <div className="flex justify-end space-x-3 pt-2">
-                    <button
-                      onClick={() => setEditingSignature(null)}
-                      className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={() => handleSaveSignature(editingSignature)}
-                      disabled={isSavingSignatures || !editingSignature.name.trim()}
-                      className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-                    >
-                      {isSavingSignatures ? "Saving..." : "Save Signature"}
-                    </button>
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {activeTab === "prompts" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            {isLoading ? (
-              <p className="text-gray-500 dark:text-gray-400">Loading settings...</p>
-            ) : (
-              <>
-                {/* Analysis Prompt */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      Analysis Prompt
-                    </label>
+                {/* Default Mail App */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+                        Default Mail App
+                      </h3>
+                      <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                        Register MailClerk as the default handler for mailto: links. Clicking email
+                        links in other apps will open a compose window here.
+                      </p>
+                    </div>
                     <button
-                      onClick={handleResetAnalysis}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
-                    >
-                      Reset to Default
-                    </button>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Decides whether an email needs a reply (drives the Reply pill and auto-drafts).
-                    Used by the fallback model, and passed to Jev as extra rules once customized.
-                    The required output format is handled automatically.
-                  </p>
-                  <textarea
-                    value={analysisPrompt}
-                    onChange={(e) => setAnalysisPrompt(e.target.value)}
-                    rows={12}
-                    className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                  />
-                </div>
-
-                {/* Agent Drafter System Prompt */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      Agent System Prompt
-                    </label>
-                    <button
-                      onClick={handleResetAgentDrafter}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
-                    >
-                      Reset to Default
-                    </button>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    System prompt for the AI agent that drafts replies. The agent can look up
-                    senders online, search your email history, and use other tools to gather context
-                    before writing the draft.
-                  </p>
-                  <textarea
-                    value={agentDrafterPrompt}
-                    onChange={(e) => setAgentDrafterPrompt(e.target.value)}
-                    rows={10}
-                    className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                  />
-                  <div className="mt-3 flex items-center gap-3">
-                    <button
+                      role="switch"
+                      aria-checked={isDefaultMailApp}
+                      aria-label="Set as default mail app"
+                      aria-disabled={isDefaultMailAppLoading}
+                      aria-busy={isDefaultMailAppLoading}
                       onClick={async () => {
-                        setIsRerunningAll(true);
-                        setRerunResult(null);
+                        if (isDefaultMailAppLoading) return;
+                        setIsDefaultMailAppLoading(true);
+                        setDefaultMailAppError("");
+                        const desired = !isDefaultMailApp;
                         try {
-                          const result = (await window.api.drafts.rerunAllAgents()) as {
-                            success: boolean;
-                            data?: { clearedCount: number };
-                            error?: string;
-                          };
-                          if (result.success) {
-                            // Clear pending drafts from the store in a single atomic update
-                            // (not via buffered prompts:changed which races with agent:draft-saved)
-                            useAppStore.setState((state) => ({
-                              emails: state.emails.map((e) =>
-                                e.draft?.status === "pending" ? { ...e, draft: undefined } : e,
-                              ),
-                            }));
-                            setRerunResult(
-                              `Cleared ${result.data?.clearedCount ?? 0} drafts. Regeneration started.`,
+                          await window.api.defaultMailApp.setDefault(desired);
+                          const actual = await window.api.defaultMailApp.isDefault();
+                          setIsDefaultMailApp(actual);
+                          if (actual !== desired) {
+                            setDefaultMailAppError(
+                              "Could not register as default mail app. This requires the packaged app — it won't work in dev mode.",
                             );
-                          } else {
-                            setRerunResult(`Error: ${result.error}`);
                           }
-                        } catch (err) {
-                          setRerunResult(
-                            `Error: ${err instanceof Error ? err.message : "Unknown error"}`,
-                          );
+                        } catch (e) {
+                          console.error("Failed to update default mail app setting", e);
+                          setDefaultMailAppError("Failed to update default mail app setting.");
                         } finally {
-                          setIsRerunningAll(false);
+                          setIsDefaultMailAppLoading(false);
                         }
                       }}
-                      disabled={isRerunningAll}
-                      className="px-4 py-1.5 bg-orange-500 dark:bg-orange-600 text-white text-sm font-medium rounded-lg hover:bg-orange-600 dark:hover:bg-orange-700 transition-colors disabled:opacity-50"
-                    >
-                      {isRerunningAll ? "Rerunning..." : "Rerun All Drafts"}
-                    </button>
-                    {rerunResult && (
-                      <p
-                        className={`text-sm ${rerunResult.startsWith("Error") ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"}`}
-                      >
-                        {rerunResult}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Draft Writing Prompt */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      Draft Writing Prompt
-                    </label>
-                    <button
-                      onClick={handleResetDraft}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
-                    >
-                      Reset to Default
-                    </button>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                    Used by the agent in the final step when it writes the actual reply text.
-                    Controls tone, structure, and style of the generated email. The output format is
-                    handled automatically.
-                  </p>
-                  <textarea
-                    value={draftPrompt}
-                    onChange={(e) => setDraftPrompt(e.target.value)}
-                    rows={8}
-                    className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                  />
-                </div>
-
-                {/* Save button */}
-                <div className="flex items-center justify-end gap-3">
-                  {saveResult && (
-                    <p className="text-sm text-green-600 dark:text-green-400">{saveResult}</p>
-                  )}
-                  <button
-                    onClick={handleSave}
-                    disabled={isSaving}
-                    className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-                  >
-                    {isSaving ? "Saving..." : "Save Changes"}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {activeTab === "style" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Writing Style
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Drafts automatically include examples of your past emails to this recipient (or
-                similar recipients) so the AI can match your tone and formality. No manual indexing
-                needed — it works from your synced sent emails.
-              </p>
-
-              <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-6">
-                <h3 className="font-semibold text-blue-900 dark:text-blue-200 mb-2">
-                  How it works:
-                </h3>
-                <ol className="text-sm text-blue-800 dark:text-blue-300 space-y-1 list-decimal list-inside">
-                  <li>
-                    Finds sent emails to this recipient (or same domain, or similar formality)
-                  </li>
-                  <li>Includes 2-3 examples as few-shot context for the AI</li>
-                  <li>Computes a formality score per correspondent (greeting, sign-off, length)</li>
-                  <li>Your style prompt below guides how the AI uses these examples</li>
-                </ol>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Style Prompt
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={handleInferStyle}
-                      disabled={isInferring}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
-                    >
-                      {isInferring ? "Analyzing..." : "Learn My Style"}
-                    </button>
-                    <button
-                      onClick={handleResetStylePrompt}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                    >
-                      Reset to default
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  value={stylePrompt}
-                  onChange={(e) => setStylePrompt(e.target.value)}
-                  rows={4}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  placeholder="Describe your writing style..."
-                />
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  This prompt is prepended to your draft generation when style examples are
-                  available. It tells the AI how to interpret the examples of your past emails.
-                </p>
-                {inferError && (
-                  <p className="text-xs text-red-600 dark:text-red-400 mt-1">{inferError}</p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3 mt-4">
-                <button
-                  onClick={handleSaveStylePrompt}
-                  disabled={isSavingStyle}
-                  className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-                >
-                  {isSavingStyle ? "Saving..." : "Save Style Prompt"}
-                </button>
-                {styleSaved && <p className="text-sm text-green-600 dark:text-green-400">Saved.</p>}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "assistant" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Executive Assistant Integration
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                When enabled, Exo will automatically CC your executive assistant on emails that
-                involve scheduling or calendar coordination. This lets your assistant handle
-                scheduling while you focus on the content of your response.
-              </p>
-
-              <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-6">
-                <h3 className="font-semibold text-blue-900 dark:text-blue-200 mb-2">
-                  How it works:
-                </h3>
-                <ol className="text-sm text-blue-800 dark:text-blue-300 space-y-1 list-decimal list-inside">
-                  <li>When you generate a draft, MailClerk detects scheduling language</li>
-                  <li>If scheduling is detected, your EA is automatically added to the CC</li>
-                  <li>The draft includes a note deferring scheduling to your EA</li>
-                  <li>Your EA can then coordinate directly with the sender</li>
-                </ol>
-              </div>
-
-              {/* Enable toggle */}
-              <div className="flex items-center space-x-3 mb-6">
-                <button
-                  onClick={() => setEaEnabled(!eaEnabled)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    eaEnabled ? "bg-blue-600 dark:bg-blue-500" : "bg-gray-200 dark:bg-gray-700"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      eaEnabled ? "translate-x-6" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Enable EA integration for scheduling
-                </span>
-              </div>
-
-              {/* EA Details */}
-              {eaEnabled && (
-                <div className="space-y-4 mb-6">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      EA Name
-                    </label>
-                    <input
-                      type="text"
-                      value={eaName}
-                      onChange={(e) => setEaName(e.target.value)}
-                      placeholder="e.g., Sarah"
-                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      This name will be used in the deferral message.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      EA Email
-                    </label>
-                    <input
-                      type="email"
-                      value={eaEmail}
-                      onChange={(e) => setEaEmail(e.target.value)}
-                      placeholder="e.g., sarah@company.com"
-                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Your EA will be CC'd on scheduling-related emails.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Save button */}
-              {eaError && <p className="text-sm text-red-600 dark:text-red-400 mb-2">{eaError}</p>}
-              <div className="flex justify-end">
-                <button
-                  onClick={handleSaveEA}
-                  disabled={isSavingEA || eaSaved}
-                  className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-                >
-                  {isSavingEA ? "Saving..." : eaSaved ? "Saved!" : "Save Changes"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "memories" && (
-          <MemoriesTab
-            accountId={
-              currentAccountId ||
-              accounts.find((a) => a.isPrimary)?.id ||
-              accounts[0]?.id ||
-              "default"
-            }
-            highlightMemoryIds={highlightMemoryIds}
-          />
-        )}
-
-        {activeTab === "queue" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                Background Processing Queue
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400 mb-4">
-                Monitor the background processing of email analysis, sender lookups, and draft
-                generation.
-              </p>
-
-              {/* Status indicator */}
-              <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center space-x-3">
-                    <div
-                      className={`w-3 h-3 rounded-full ${
-                        prefetchProgress.status === "running"
-                          ? "bg-green-500 animate-pulse"
-                          : prefetchProgress.status === "error"
-                            ? "bg-red-500"
-                            : "bg-gray-400 dark:bg-gray-500"
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                        isDefaultMailAppLoading ? "opacity-50 cursor-not-allowed" : ""
+                      } ${
+                        isDefaultMailApp
+                          ? "bg-blue-600 dark:bg-blue-500"
+                          : "bg-gray-200 dark:bg-gray-700"
                       }`}
-                    />
-                    <span className="font-medium text-gray-900 dark:text-gray-100">
-                      {prefetchProgress.status === "running"
-                        ? "Processing"
-                        : prefetchProgress.status === "error"
-                          ? "Error"
-                          : "Idle"}
-                    </span>
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          isDefaultMailApp ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
                   </div>
-                  <span className="text-sm text-gray-500 dark:text-gray-400">
-                    {prefetchProgress.queueLength} items in queue
-                  </span>
+                  {defaultMailAppError && (
+                    <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">
+                      {defaultMailAppError}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "accounts" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Connected Accounts
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Manage your connected Gmail accounts. You can add multiple accounts and switch
+                  between them.
+                </p>
+
+                {accountError && (
+                  <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 px-4 py-3 rounded-lg mb-4">
+                    {accountError}
+                  </div>
+                )}
+
+                {/* Account list */}
+                <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700 mb-6">
+                  {accounts.length === 0 ? (
+                    <div className="p-6 text-center text-gray-500 dark:text-gray-400">
+                      No accounts connected. Click "Add Account" to connect your first Gmail
+                      account.
+                    </div>
+                  ) : (
+                    accounts.map((account) => (
+                      <div key={account.id} className="p-4 flex items-center justify-between">
+                        <div className="flex items-center space-x-3">
+                          <div
+                            className={`w-3 h-3 rounded-full ${account.isConnected ? "bg-green-500" : "bg-gray-400 dark:bg-gray-500"}`}
+                          />
+                          <div>
+                            <div className="font-medium text-gray-900 dark:text-gray-100">
+                              {account.email}
+                            </div>
+                            <div className="text-sm text-gray-500 dark:text-gray-400">
+                              {account.isPrimary && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-800/60 text-blue-800 dark:text-blue-200 mr-2">
+                                  Primary
+                                </span>
+                              )}
+                              {account.isConnected ? "Connected" : "Disconnected"}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          {!account.isPrimary && (
+                            <button
+                              onClick={() => handleSetPrimary(account.id)}
+                              className="px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
+                            >
+                              Set as Primary
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleRemoveAccount(account.id)}
+                            className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                            title="Remove account"
+                          >
+                            <svg
+                              className="w-5 h-5"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                              />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
 
-                {/* Current task */}
-                {prefetchProgress.currentTask && (
-                  <div className="bg-blue-50 dark:bg-blue-900/30 p-3 rounded-lg mb-4">
-                    <div className="flex items-center space-x-2">
-                      <svg
-                        className="w-4 h-4 text-blue-600 dark:text-blue-400 animate-spin"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                      >
+                {/* Add account button */}
+                <button
+                  onClick={handleAddAccount}
+                  className="w-full py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                >
+                  {isAddingAccount ? (
+                    <span className="flex items-center justify-center space-x-2">
+                      <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
                         <circle
                           className="opacity-25"
                           cx="12"
@@ -1925,562 +932,1386 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                           d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                         />
                       </svg>
-                      <span className="text-sm text-blue-800 dark:text-blue-300">
-                        <span className="font-medium capitalize">
-                          {prefetchProgress.currentTask.type.replace("-", " ")}
-                        </span>
-                        <span className="text-blue-600 dark:text-blue-400 ml-2 font-mono text-xs">
-                          {prefetchProgress.currentTask.emailId.slice(0, 8)}...
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-                )}
+                      <span>{addAccountPhase} — Click to cancel</span>
+                    </span>
+                  ) : (
+                    "+ Add Gmail Account"
+                  )}
+                </button>
 
-                {/* Progress bars */}
-                <div className="space-y-3">
-                  <div>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-gray-600 dark:text-gray-300">Analysis</span>
-                      <span className="text-gray-900 dark:text-gray-100 font-medium">
-                        {prefetchProgress.processed.analysis}
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-blue-600 dark:bg-blue-500 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.min(prefetchProgress.processed.analysis, 100)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-gray-600 dark:text-gray-300">Sender Profiles</span>
-                      <span className="text-gray-900 dark:text-gray-100 font-medium">
-                        {prefetchProgress.processed.senderProfile}
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-purple-600 dark:bg-purple-500 h-2 rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.min(prefetchProgress.processed.senderProfile, 100)}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-gray-600 dark:text-gray-300">
-                        Extension Enrichments
-                      </span>
-                      <span className="text-gray-900 dark:text-gray-100 font-medium">
-                        {prefetchProgress.processed.extensionEnrichment}
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-green-600 dark:bg-green-500 h-2 rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.min(prefetchProgress.processed.extensionEnrichment, 100)}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-gray-600 dark:text-gray-300">Drafts</span>
-                      <span className="text-gray-900 dark:text-gray-100 font-medium">
-                        {prefetchProgress.processed.draft}
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-amber-600 dark:bg-amber-500 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.min(prefetchProgress.processed.draft, 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                  Adding an account will open a Google sign-in window. You'll need to authorize
+                  MailClerk to access your emails.
+                </p>
               </div>
+            </div>
+          )}
 
-              {/* Agent Draft Queue */}
-              {prefetchProgress.agentDrafts &&
-                (prefetchProgress.agentDrafts.running > 0 ||
-                  prefetchProgress.agentDrafts.queued > 0 ||
-                  prefetchProgress.agentDrafts.completed > 0) && (
-                  <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4">
-                    <h5 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">
-                      Agent Draft Queue
-                    </h5>
-                    <div className="flex gap-4 text-xs text-gray-500 dark:text-gray-400 mb-3">
-                      <span className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-                        {prefetchProgress.agentDrafts.running} running
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-gray-400" />
-                        {prefetchProgress.agentDrafts.queued} queued
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-green-500" />
-                        {prefetchProgress.agentDrafts.completed} done
-                      </span>
-                      {prefetchProgress.agentDrafts.failed > 0 && (
-                        <span className="flex items-center gap-1">
-                          <span className="w-2 h-2 rounded-full bg-red-500" />
-                          {prefetchProgress.agentDrafts.failed} failed
-                        </span>
+          {activeTab === "calendar" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Calendar Visibility
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Choose which calendars to show in the sidebar. Only visible calendars will have
+                  their events displayed.
+                </p>
+
+                {calendarLoading ? (
+                  <p className="text-gray-500 dark:text-gray-400">Loading calendars...</p>
+                ) : calendars.length === 0 ? (
+                  <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-600 text-center text-gray-500 dark:text-gray-400">
+                    No calendars found. Calendar sync may not have completed yet.
+                  </div>
+                ) : (
+                  (() => {
+                    // Group calendars by account
+                    const grouped = new Map<string, typeof calendars>();
+                    for (const cal of calendars) {
+                      const list = grouped.get(cal.accountId) ?? [];
+                      list.push(cal);
+                      grouped.set(cal.accountId, list);
+                    }
+
+                    return Array.from(grouped.entries()).map(([accountId, cals]) => (
+                      <div key={accountId} className="mb-6">
+                        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
+                          {accountEmails[accountId] ?? accountId}
+                        </h3>
+                        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700">
+                          {cals.map((cal) => (
+                            <div
+                              key={cal.calendarId}
+                              className="p-4 flex items-center justify-between"
+                            >
+                              <div className="flex items-center space-x-3">
+                                <div
+                                  className="w-3 h-3 rounded-full flex-shrink-0"
+                                  style={{ backgroundColor: cal.calendarColor ?? "#4285f4" }}
+                                />
+                                <span className="text-gray-900 dark:text-gray-100 text-sm">
+                                  {cal.calendarName ?? cal.calendarId}
+                                </span>
+                              </div>
+                              <button
+                                onClick={() =>
+                                  handleCalendarVisibility(
+                                    cal.accountId,
+                                    cal.calendarId,
+                                    !cal.visible,
+                                  )
+                                }
+                                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                                  cal.visible
+                                    ? "bg-blue-600 dark:bg-blue-500"
+                                    : "bg-gray-200 dark:bg-gray-700"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                    cal.visible ? "translate-x-6" : "translate-x-1"
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ));
+                  })()
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "splits" && (
+            <div className="max-w-3xl mx-auto">
+              <SplitConfigEditor />
+            </div>
+          )}
+
+          {activeTab === "snippets" && (
+            <div className="max-w-3xl mx-auto">
+              <SnippetsEditor />
+            </div>
+          )}
+
+          {activeTab === "signatures" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Email Signatures
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Create and manage email signatures. The default signature is automatically
+                  appended when composing new emails.
+                </p>
+
+                {/* Signature list */}
+                {!editingSignature && (
+                  <>
+                    <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 divide-y divide-gray-200 dark:divide-gray-700 mb-6">
+                      {signatures.length === 0 ? (
+                        <div className="p-6 text-center text-gray-500 dark:text-gray-400">
+                          No signatures yet. Click "Add Signature" to create one.
+                        </div>
+                      ) : (
+                        signatures.map((sig) => (
+                          <div key={sig.id} className="p-4 flex items-center justify-between">
+                            <div className="flex items-center space-x-3 min-w-0">
+                              <div className="min-w-0">
+                                <div className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                                  {sig.name || "Untitled"}
+                                </div>
+                                <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-2">
+                                  {sig.isDefault && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300">
+                                      Default
+                                    </span>
+                                  )}
+                                  {sig.accountId && (
+                                    <span className="text-xs">
+                                      {accounts.find((a) => a.id === sig.accountId)?.email ??
+                                        sig.accountId}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center space-x-2 flex-shrink-0">
+                              <button
+                                onClick={() => setEditingSignature(sig)}
+                                className="px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => handleDeleteSignature(sig.id)}
+                                className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                                title="Delete signature"
+                              >
+                                <svg
+                                  className="w-4 h-4"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  viewBox="0 0 24 24"
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth={2}
+                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                  />
+                                </svg>
+                              </button>
+                            </div>
+                          </div>
+                        ))
                       )}
                     </div>
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                      {prefetchProgress.agentDrafts.items.map((item) => (
+
+                    <button
+                      onClick={handleAddSignature}
+                      className="w-full py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                    >
+                      + Add Signature
+                    </button>
+                  </>
+                )}
+
+                {/* Signature editor */}
+                {editingSignature && (
+                  <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6 space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Signature Name
+                      </label>
+                      <input
+                        type="text"
+                        value={editingSignature.name}
+                        onChange={(e) =>
+                          setEditingSignature({ ...editingSignature, name: e.target.value })
+                        }
+                        placeholder="e.g., Work, Personal"
+                        className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Signature Content (HTML)
+                      </label>
+                      <textarea
+                        value={editingSignature.bodyHtml}
+                        onChange={(e) =>
+                          setEditingSignature({ ...editingSignature, bodyHtml: e.target.value })
+                        }
+                        rows={8}
+                        placeholder="<p>Best regards,<br>Your Name</p>"
+                        className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        You can use HTML tags for formatting (e.g., &lt;b&gt;, &lt;i&gt;, &lt;a
+                        href="..."&gt;).
+                      </p>
+                    </div>
+
+                    {/* Preview */}
+                    {editingSignature.bodyHtml.trim() && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                          Preview
+                        </label>
                         <div
-                          key={item.emailId}
-                          className="flex items-center gap-2 text-xs py-1 px-2 rounded bg-gray-50 dark:bg-gray-700/50"
+                          className="p-3 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900 text-sm"
+                          dangerouslySetInnerHTML={{
+                            __html: DOMPurify.sanitize(editingSignature.bodyHtml),
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {accounts.length > 1 && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                          Account (optional)
+                        </label>
+                        <select
+                          value={editingSignature.accountId ?? ""}
+                          onChange={(e) =>
+                            setEditingSignature({
+                              ...editingSignature,
+                              accountId: e.target.value || undefined,
+                            })
+                          }
+                          aria-label="Signature account"
+                          className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                              item.status === "running"
-                                ? "bg-blue-500 animate-pulse"
-                                : item.status === "queued"
-                                  ? "bg-gray-400"
-                                  : item.status === "completed"
-                                    ? "bg-green-500"
-                                    : "bg-red-500"
-                            }`}
-                          />
-                          <span className="truncate flex-1 text-gray-700 dark:text-gray-300">
-                            {item.subject}
-                          </span>
-                          <span className="text-gray-400 dark:text-gray-500 flex-shrink-0">
-                            {
-                              item.from
-                                .replace(/<[^>]+>/, "")
-                                .trim()
-                                .split(" ")[0]
+                          <option value="">All accounts (global)</option>
+                          {accounts.map((account) => (
+                            <option key={account.id} value={account.id}>
+                              {account.email}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                          Restrict this signature to a specific account, or leave as global.
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="flex items-center space-x-3">
+                      <button
+                        onClick={() =>
+                          setEditingSignature({
+                            ...editingSignature,
+                            isDefault: !editingSignature.isDefault,
+                          })
+                        }
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                          editingSignature.isDefault
+                            ? "bg-blue-600 dark:bg-blue-500"
+                            : "bg-gray-200 dark:bg-gray-700"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            editingSignature.isDefault ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Set as default signature
+                      </span>
+                    </div>
+
+                    <div className="flex justify-end space-x-3 pt-2">
+                      <button
+                        onClick={() => setEditingSignature(null)}
+                        className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={() => handleSaveSignature(editingSignature)}
+                        disabled={isSavingSignatures || !editingSignature.name.trim()}
+                        className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+                      >
+                        {isSavingSignatures ? "Saving..." : "Save Signature"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "prompts" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              {isLoading ? (
+                <p className="text-gray-500 dark:text-gray-400">Loading settings...</p>
+              ) : (
+                <>
+                  {/* Analysis Prompt */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                        Analysis Prompt
+                      </label>
+                      <button
+                        onClick={handleResetAnalysis}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
+                      >
+                        Reset to Default
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                      Decides whether an email needs a reply (drives the Reply pill and
+                      auto-drafts). Used by the fallback model, and passed to Jev as extra rules
+                      once customized. The required output format is handled automatically.
+                    </p>
+                    <textarea
+                      value={analysisPrompt}
+                      onChange={(e) => setAnalysisPrompt(e.target.value)}
+                      rows={12}
+                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                    />
+                  </div>
+
+                  {/* Agent Drafter System Prompt */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                        Agent System Prompt
+                      </label>
+                      <button
+                        onClick={handleResetAgentDrafter}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
+                      >
+                        Reset to Default
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                      System prompt for the AI agent that drafts replies. The agent can look up
+                      senders online, search your email history, and use other tools to gather
+                      context before writing the draft.
+                    </p>
+                    <textarea
+                      value={agentDrafterPrompt}
+                      onChange={(e) => setAgentDrafterPrompt(e.target.value)}
+                      rows={10}
+                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                    />
+                    <div className="mt-3 flex items-center gap-3">
+                      <button
+                        onClick={async () => {
+                          setIsRerunningAll(true);
+                          setRerunResult(null);
+                          try {
+                            const result = (await window.api.drafts.rerunAllAgents()) as {
+                              success: boolean;
+                              data?: { clearedCount: number };
+                              error?: string;
+                            };
+                            if (result.success) {
+                              // Clear pending drafts from the store in a single atomic update
+                              // (not via buffered prompts:changed which races with agent:draft-saved)
+                              useAppStore.setState((state) => ({
+                                emails: state.emails.map((e) =>
+                                  e.draft?.status === "pending" ? { ...e, draft: undefined } : e,
+                                ),
+                              }));
+                              setRerunResult(
+                                `Cleared ${result.data?.clearedCount ?? 0} drafts. Regeneration started.`,
+                              );
+                            } else {
+                              setRerunResult(`Error: ${result.error}`);
                             }
-                          </span>
-                        </div>
-                      ))}
+                          } catch (err) {
+                            setRerunResult(
+                              `Error: ${err instanceof Error ? err.message : "Unknown error"}`,
+                            );
+                          } finally {
+                            setIsRerunningAll(false);
+                          }
+                        }}
+                        disabled={isRerunningAll}
+                        className="px-4 py-1.5 bg-orange-500 dark:bg-orange-600 text-white text-sm font-medium rounded-lg hover:bg-orange-600 dark:hover:bg-orange-700 transition-colors disabled:opacity-50"
+                      >
+                        {isRerunningAll ? "Rerunning..." : "Rerun All Drafts"}
+                      </button>
+                      {rerunResult && (
+                        <p
+                          className={`text-sm ${rerunResult.startsWith("Error") ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"}`}
+                        >
+                          {rerunResult}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Draft Writing Prompt */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                        Draft Writing Prompt
+                      </label>
+                      <button
+                        onClick={handleResetDraft}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
+                      >
+                        Reset to Default
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                      Used by the agent in the final step when it writes the actual reply text.
+                      Controls tone, structure, and style of the generated email. The output format
+                      is handled automatically.
+                    </p>
+                    <textarea
+                      value={draftPrompt}
+                      onChange={(e) => setDraftPrompt(e.target.value)}
+                      rows={8}
+                      className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm font-mono resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                    />
+                  </div>
+
+                  {/* Save button */}
+                  <div className="flex items-center justify-end gap-3">
+                    {saveResult && (
+                      <p className="text-sm text-green-600 dark:text-green-400">{saveResult}</p>
+                    )}
+                    <button
+                      onClick={handleSave}
+                      disabled={isSaving}
+                      className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+                    >
+                      {isSaving ? "Saving..." : "Save Changes"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {activeTab === "style" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Writing Style
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Drafts automatically include examples of your past emails to this recipient (or
+                  similar recipients) so the AI can match your tone and formality. No manual
+                  indexing needed — it works from your synced sent emails.
+                </p>
+
+                <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-6">
+                  <h3 className="font-semibold text-blue-900 dark:text-blue-200 mb-2">
+                    How it works:
+                  </h3>
+                  <ol className="text-sm text-blue-800 dark:text-blue-300 space-y-1 list-decimal list-inside">
+                    <li>
+                      Finds sent emails to this recipient (or same domain, or similar formality)
+                    </li>
+                    <li>Includes 2-3 examples as few-shot context for the AI</li>
+                    <li>
+                      Computes a formality score per correspondent (greeting, sign-off, length)
+                    </li>
+                    <li>Your style prompt below guides how the AI uses these examples</li>
+                  </ol>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Style Prompt
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={handleInferStyle}
+                        disabled={isInferring}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+                      >
+                        {isInferring ? "Analyzing..." : "Learn My Style"}
+                      </button>
+                      <button
+                        onClick={handleResetStylePrompt}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Reset to default
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    value={stylePrompt}
+                    onChange={(e) => setStylePrompt(e.target.value)}
+                    rows={4}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    placeholder="Describe your writing style..."
+                  />
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    This prompt is prepended to your draft generation when style examples are
+                    available. It tells the AI how to interpret the examples of your past emails.
+                  </p>
+                  {inferError && (
+                    <p className="text-xs text-red-600 dark:text-red-400 mt-1">{inferError}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3 mt-4">
+                  <button
+                    onClick={handleSaveStylePrompt}
+                    disabled={isSavingStyle}
+                    className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+                  >
+                    {isSavingStyle ? "Saving..." : "Save Style Prompt"}
+                  </button>
+                  {styleSaved && (
+                    <p className="text-sm text-green-600 dark:text-green-400">Saved.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "assistant" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Executive Assistant Integration
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  When enabled, MailClerk will automatically CC your executive assistant on emails
+                  that involve scheduling or calendar coordination. This lets your assistant handle
+                  scheduling while you focus on the content of your response.
+                </p>
+
+                <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-6">
+                  <h3 className="font-semibold text-blue-900 dark:text-blue-200 mb-2">
+                    How it works:
+                  </h3>
+                  <ol className="text-sm text-blue-800 dark:text-blue-300 space-y-1 list-decimal list-inside">
+                    <li>When you generate a draft, MailClerk detects scheduling language</li>
+                    <li>If scheduling is detected, your EA is automatically added to the CC</li>
+                    <li>The draft includes a note deferring scheduling to your EA</li>
+                    <li>Your EA can then coordinate directly with the sender</li>
+                  </ol>
+                </div>
+
+                {/* Enable toggle */}
+                <div className="flex items-center space-x-3 mb-6">
+                  <button
+                    role="switch"
+                    aria-label="Executive assistant"
+                    aria-checked={eaEnabled}
+                    onClick={() => setEaEnabled(!eaEnabled)}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                      eaEnabled ? "bg-blue-600 dark:bg-blue-500" : "bg-gray-200 dark:bg-gray-700"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        eaEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Enable EA integration for scheduling
+                  </span>
+                </div>
+
+                {/* EA Details */}
+                {eaEnabled && (
+                  <div className="space-y-4 mb-6">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        EA Name
+                      </label>
+                      <input
+                        type="text"
+                        value={eaName}
+                        onChange={(e) => setEaName(e.target.value)}
+                        placeholder="e.g., Sarah"
+                        className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        This name will be used in the deferral message.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        EA Email
+                      </label>
+                      <input
+                        type="email"
+                        value={eaEmail}
+                        onChange={(e) => setEaEmail(e.target.value)}
+                        placeholder="e.g., sarah@company.com"
+                        className="w-full p-3 border border-gray-300 dark:border-gray-500 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-gray-100"
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Your EA will be CC'd on scheduling-related emails.
+                      </p>
                     </div>
                   </div>
                 )}
 
-              {/* Info box */}
-              <div className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300">
-                <p className="font-medium mb-2">How it works:</p>
-                <ul className="list-disc list-inside space-y-1">
-                  <li>
-                    <strong>Analysis:</strong> Determines if emails are Priority (need a reply) or
-                    Other
-                  </li>
-                  <li>
-                    <strong>Sender Profiles:</strong> Looks up sender information for all inbox
-                    emails
-                  </li>
-                  <li>
-                    <strong>Extension Enrichments:</strong> Runs extension plugins to enrich email
-                    data
-                  </li>
-                  <li>
-                    <strong>Drafts:</strong> Agent-mode drafts for prioritized emails (max 3
-                    concurrent)
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "agents" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div>
-              <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
-                Agent Settings
-              </h3>
-              <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-                Configure AI agent capabilities including browser automation.
-              </p>
-            </div>
-
-            {/* Browser Automation */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
-                    Browser Automation
-                  </h4>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                    Allow agents to browse the web using Chrome DevTools Protocol. Requires Chrome
-                    to be running with remote debugging enabled.
-                  </p>
+                {/* Save button */}
+                {eaError && (
+                  <p className="text-sm text-red-600 dark:text-red-400 mb-2">{eaError}</p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    onClick={handleSaveEA}
+                    disabled={isSavingEA || eaSaved}
+                    className="px-6 py-2 bg-blue-600 dark:bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+                  >
+                    {isSavingEA ? "Saving..." : eaSaved ? "Saved!" : "Save Changes"}
+                  </button>
                 </div>
-                <button
-                  onClick={() => setBrowserEnabled(!browserEnabled)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    browserEnabled ? "bg-purple-600" : "bg-gray-300 dark:bg-gray-600"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      browserEnabled ? "translate-x-6" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {browserEnabled && (
-                <div className="space-y-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Chrome Debug Port
-                    </label>
-                    <input
-                      type="number"
-                      value={chromeDebugPort}
-                      onChange={(e) => setChromeDebugPort(Number(e.target.value))}
-                      min={1024}
-                      max={65535}
-                      className="w-32 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Default: 9222. Chrome must be launched with --remote-debugging-port=
-                      {chromeDebugPort}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Chrome Profile Path (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={chromeProfilePath}
-                      onChange={(e) => setChromeProfilePath(e.target.value)}
-                      placeholder="~/.chrome-debug-profile"
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-400"
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Use a separate profile directory for persistent login sessions.
-                    </p>
-                  </div>
-
-                  <div className="bg-amber-50 dark:bg-amber-900/30 p-4 rounded-lg">
-                    <p className="text-sm text-amber-800 dark:text-amber-300">
-                      <strong>How to launch Chrome with debugging:</strong>
-                    </p>
-                    <code className="block mt-2 text-xs bg-amber-100 dark:bg-amber-900/30 p-2 rounded text-amber-900 dark:text-amber-300 font-mono">
-                      /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome
-                      --remote-debugging-port={chromeDebugPort}
-                      {chromeProfilePath ? ` --user-data-dir="${chromeProfilePath}"` : ""}
-                    </code>
-                  </div>
-                </div>
-              )}
-
-              <div className="mt-4 flex justify-end">
-                <button
-                  onClick={async () => {
-                    setIsSavingBrowser(true);
-                    try {
-                      await window.api.settings.set({
-                        agentBrowser: {
-                          enabled: browserEnabled,
-                          chromeDebugPort,
-                          chromeProfilePath: chromeProfilePath || undefined,
-                        },
-                      });
-                    } finally {
-                      setIsSavingBrowser(false);
-                    }
-                  }}
-                  disabled={isSavingBrowser}
-                  className="px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 disabled:opacity-50 transition-colors"
-                >
-                  {isSavingBrowser ? "Saving..." : "Save"}
-                </button>
               </div>
             </div>
+          )}
 
-            {/* Custom MCP Servers */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
-              <div className="mb-4">
-                <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
-                  Custom MCP Servers
-                </h4>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  Add MCP servers to give the agent access to custom tools. Paste the JSON config
-                  from your MCP server&apos;s docs.
+          {activeTab === "memories" && (
+            <MemoriesTab
+              accountId={
+                currentAccountId ||
+                accounts.find((a) => a.isPrimary)?.id ||
+                accounts[0]?.id ||
+                "default"
+              }
+              highlightMemoryIds={highlightMemoryIds}
+            />
+          )}
+
+          {activeTab === "queue" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Background Processing Queue
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                  Monitor the background processing of email analysis, sender lookups, and draft
+                  generation.
+                </p>
+
+                {/* Status indicator */}
+                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-600 mb-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center space-x-3">
+                      <div
+                        className={`w-3 h-3 rounded-full ${
+                          prefetchProgress.status === "running"
+                            ? "bg-green-500 animate-pulse"
+                            : prefetchProgress.status === "error"
+                              ? "bg-red-500"
+                              : "bg-gray-400 dark:bg-gray-500"
+                        }`}
+                      />
+                      <span className="font-medium text-gray-900 dark:text-gray-100">
+                        {prefetchProgress.status === "running"
+                          ? "Processing"
+                          : prefetchProgress.status === "error"
+                            ? "Error"
+                            : "Idle"}
+                      </span>
+                    </div>
+                    <span className="text-sm text-gray-500 dark:text-gray-400">
+                      {prefetchProgress.queueLength} items in queue
+                    </span>
+                  </div>
+
+                  {/* Current task */}
+                  {prefetchProgress.currentTask && (
+                    <div className="bg-blue-50 dark:bg-blue-900/30 p-3 rounded-lg mb-4">
+                      <div className="flex items-center space-x-2">
+                        <svg
+                          className="w-4 h-4 text-blue-600 dark:text-blue-400 animate-spin"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                        >
+                          <circle
+                            className="opacity-25"
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            stroke="currentColor"
+                            strokeWidth="4"
+                          />
+                          <path
+                            className="opacity-75"
+                            fill="currentColor"
+                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                          />
+                        </svg>
+                        <span className="text-sm text-blue-800 dark:text-blue-300">
+                          <span className="font-medium capitalize">
+                            {prefetchProgress.currentTask.type.replace("-", " ")}
+                          </span>
+                          <span className="text-blue-600 dark:text-blue-400 ml-2 font-mono text-xs">
+                            {prefetchProgress.currentTask.emailId.slice(0, 8)}...
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Progress bars */}
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-600 dark:text-gray-300">Analysis</span>
+                        <span className="text-gray-900 dark:text-gray-100 font-medium">
+                          {prefetchProgress.processed.analysis}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className="bg-blue-600 dark:bg-blue-500 h-2 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(prefetchProgress.processed.analysis, 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-600 dark:text-gray-300">Sender Profiles</span>
+                        <span className="text-gray-900 dark:text-gray-100 font-medium">
+                          {prefetchProgress.processed.senderProfile}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className="bg-purple-600 dark:bg-purple-500 h-2 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(prefetchProgress.processed.senderProfile, 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-600 dark:text-gray-300">
+                          Extension Enrichments
+                        </span>
+                        <span className="text-gray-900 dark:text-gray-100 font-medium">
+                          {prefetchProgress.processed.extensionEnrichment}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className="bg-green-600 dark:bg-green-500 h-2 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(prefetchProgress.processed.extensionEnrichment, 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-600 dark:text-gray-300">Drafts</span>
+                        <span className="text-gray-900 dark:text-gray-100 font-medium">
+                          {prefetchProgress.processed.draft}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className="bg-amber-600 dark:bg-amber-500 h-2 rounded-full transition-all duration-300"
+                          style={{ width: `${Math.min(prefetchProgress.processed.draft, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Agent Draft Queue */}
+                {prefetchProgress.agentDrafts &&
+                  (prefetchProgress.agentDrafts.running > 0 ||
+                    prefetchProgress.agentDrafts.queued > 0 ||
+                    prefetchProgress.agentDrafts.completed > 0) && (
+                    <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4">
+                      <h5 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">
+                        Agent Draft Queue
+                      </h5>
+                      <div className="flex gap-4 text-xs text-gray-500 dark:text-gray-400 mb-3">
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+                          {prefetchProgress.agentDrafts.running} running
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-gray-400" />
+                          {prefetchProgress.agentDrafts.queued} queued
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-green-500" />
+                          {prefetchProgress.agentDrafts.completed} done
+                        </span>
+                        {prefetchProgress.agentDrafts.failed > 0 && (
+                          <span className="flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-red-500" />
+                            {prefetchProgress.agentDrafts.failed} failed
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                        {prefetchProgress.agentDrafts.items.map((item) => (
+                          <div
+                            key={item.emailId}
+                            className="flex items-center gap-2 text-xs py-1 px-2 rounded bg-gray-50 dark:bg-gray-700/50"
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                                item.status === "running"
+                                  ? "bg-blue-500 animate-pulse"
+                                  : item.status === "queued"
+                                    ? "bg-gray-400"
+                                    : item.status === "completed"
+                                      ? "bg-green-500"
+                                      : "bg-red-500"
+                              }`}
+                            />
+                            <span className="truncate flex-1 text-gray-700 dark:text-gray-300">
+                              {item.subject}
+                            </span>
+                            <span className="text-gray-400 dark:text-gray-500 flex-shrink-0">
+                              {
+                                item.from
+                                  .replace(/<[^>]+>/, "")
+                                  .trim()
+                                  .split(" ")[0]
+                              }
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                {/* Info box */}
+                <div className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300">
+                  <p className="font-medium mb-2">How it works:</p>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>
+                      <strong>Analysis:</strong> Determines if emails are Priority (need a reply) or
+                      Other
+                    </li>
+                    <li>
+                      <strong>Sender Profiles:</strong> Looks up sender information for all inbox
+                      emails
+                    </li>
+                    <li>
+                      <strong>Extension Enrichments:</strong> Runs extension plugins to enrich email
+                      data
+                    </li>
+                    <li>
+                      <strong>Drafts:</strong> Agent-mode drafts for prioritized emails (max 3
+                      concurrent)
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "agents" && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div>
+                <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
+                  Agent Settings
+                </h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+                  Configure AI agent capabilities including browser automation.
                 </p>
               </div>
 
-              {/* Current servers summary */}
-              {Object.keys(mcpServers).length > 0 && !isMcpEditing && (
-                <div className="space-y-2 mb-4">
-                  {Object.entries(mcpServers).map(([name, config]) => {
-                    const transport = "url" in config ? (config.type ?? "http") : "stdio";
-                    const detail =
-                      "url" in config
-                        ? config.url
-                        : `${"command" in config ? config.command : ""}${"args" in config && config.args?.length ? ` ${config.args.join(" ")}` : ""}`;
-                    return (
-                      <div
-                        key={name}
-                        className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                            {name}
-                            <span className="ml-2 text-xs font-normal text-gray-400 dark:text-gray-500">
-                              {transport}
-                            </span>
-                          </p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate font-mono">
-                            {detail}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
+              {/* Browser Automation */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
+                      Browser Automation
+                    </h4>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                      Allow agents to browse the web using Chrome DevTools Protocol. Requires Chrome
+                      to be running with remote debugging enabled.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setBrowserEnabled(!browserEnabled)}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                      browserEnabled ? "bg-purple-600" : "bg-gray-300 dark:bg-gray-600"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        browserEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
                 </div>
-              )}
 
-              {/* JSON editor */}
-              {isMcpEditing ? (
-                <div className="space-y-3">
-                  <textarea
-                    value={mcpJsonText}
-                    onChange={(e) => {
-                      setMcpJsonText(e.target.value);
-                      setMcpFormError(null);
+                {browserEnabled && (
+                  <div className="space-y-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Chrome Debug Port
+                      </label>
+                      <input
+                        type="number"
+                        value={chromeDebugPort}
+                        onChange={(e) => setChromeDebugPort(Number(e.target.value))}
+                        min={1024}
+                        max={65535}
+                        className="w-32 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Default: 9222. Chrome must be launched with --remote-debugging-port=
+                        {chromeDebugPort}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Chrome Profile Path (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={chromeProfilePath}
+                        onChange={(e) => setChromeProfilePath(e.target.value)}
+                        placeholder="~/.chrome-debug-profile"
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-400"
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Use a separate profile directory for persistent login sessions.
+                      </p>
+                    </div>
+
+                    <div className="bg-amber-50 dark:bg-amber-900/30 p-4 rounded-lg">
+                      <p className="text-sm text-amber-800 dark:text-amber-300">
+                        <strong>How to launch Chrome with debugging:</strong>
+                      </p>
+                      <code className="block mt-2 text-xs bg-amber-100 dark:bg-amber-900/30 p-2 rounded text-amber-900 dark:text-amber-300 font-mono">
+                        /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome
+                        --remote-debugging-port={chromeDebugPort}
+                        {chromeProfilePath ? ` --user-data-dir="${chromeProfilePath}"` : ""}
+                      </code>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={async () => {
+                      setIsSavingBrowser(true);
+                      try {
+                        await window.api.settings.set({
+                          agentBrowser: {
+                            enabled: browserEnabled,
+                            chromeDebugPort,
+                            chromeProfilePath: chromeProfilePath || undefined,
+                          },
+                        });
+                      } finally {
+                        setIsSavingBrowser(false);
+                      }
                     }}
-                    rows={12}
-                    spellCheck={false}
-                    placeholder={`Paste MCP config JSON, e.g.:\n\n{\n  "mcpServers": {\n    "exa": {\n      "url": "https://mcp.exa.ai/mcp"\n    }\n  }\n}\n\nOr stdio format:\n{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]\n    }\n  }\n}`}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 font-mono leading-relaxed"
-                  />
-                  {mcpFormError && (
-                    <p className="text-xs text-red-600 dark:text-red-400">{mcpFormError}</p>
-                  )}
-                  <div className="flex gap-2 justify-end">
-                    <button
-                      onClick={() => {
-                        setIsMcpEditing(false);
+                    disabled={isSavingBrowser}
+                    className="px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 disabled:opacity-50 transition-colors"
+                  >
+                    {isSavingBrowser ? "Saving..." : "Save"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom MCP Servers */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
+                <div className="mb-4">
+                  <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
+                    Custom MCP Servers
+                  </h4>
+                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                    Add MCP servers to give the agent access to custom tools. Paste the JSON config
+                    from your MCP server&apos;s docs.
+                  </p>
+                </div>
+
+                {/* Current servers summary */}
+                {Object.keys(mcpServers).length > 0 && !isMcpEditing && (
+                  <div className="space-y-2 mb-4">
+                    {Object.entries(mcpServers).map(([name, config]) => {
+                      const transport = "url" in config ? (config.type ?? "http") : "stdio";
+                      const detail =
+                        "url" in config
+                          ? config.url
+                          : `${"command" in config ? config.command : ""}${"args" in config && config.args?.length ? ` ${config.args.join(" ")}` : ""}`;
+                      return (
+                        <div
+                          key={name}
+                          className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                              {name}
+                              <span className="ml-2 text-xs font-normal text-gray-400 dark:text-gray-500">
+                                {transport}
+                              </span>
+                            </p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 truncate font-mono">
+                              {detail}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* JSON editor */}
+                {isMcpEditing ? (
+                  <div className="space-y-3">
+                    <textarea
+                      value={mcpJsonText}
+                      onChange={(e) => {
+                        setMcpJsonText(e.target.value);
                         setMcpFormError(null);
                       }}
-                      className="px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={async () => {
-                        const text = mcpJsonText.trim();
-                        if (!text) {
-                          // Empty = clear all servers
-                          setMcpServers({});
+                      rows={12}
+                      spellCheck={false}
+                      placeholder={`Paste MCP config JSON, e.g.:\n\n{\n  "mcpServers": {\n    "exa": {\n      "url": "https://mcp.exa.ai/mcp"\n    }\n  }\n}\n\nOr stdio format:\n{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]\n    }\n  }\n}`}
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 font-mono leading-relaxed"
+                    />
+                    {mcpFormError && (
+                      <p className="text-xs text-red-600 dark:text-red-400">{mcpFormError}</p>
+                    )}
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={() => {
+                          setIsMcpEditing(false);
+                          setMcpFormError(null);
+                        }}
+                        className="px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const text = mcpJsonText.trim();
+                          if (!text) {
+                            // Empty = clear all servers
+                            setMcpServers({});
+                            setIsMcpEditing(false);
+                            setMcpFormError(null);
+                            setIsSavingMcp(true);
+                            try {
+                              await window.api.settings.set({ mcpServers: undefined });
+                            } finally {
+                              setIsSavingMcp(false);
+                            }
+                            return;
+                          }
+
+                          let parsed: unknown;
+                          try {
+                            parsed = JSON.parse(text);
+                          } catch {
+                            setMcpFormError("Invalid JSON");
+                            return;
+                          }
+                          if (
+                            typeof parsed !== "object" ||
+                            parsed === null ||
+                            Array.isArray(parsed)
+                          ) {
+                            setMcpFormError("Expected a JSON object");
+                            return;
+                          }
+
+                          // Accept either { "mcpServers": { ... } } or { "serverName": { ... } } directly
+                          const obj = parsed as Record<string, unknown>;
+                          let servers: Record<string, unknown>;
+                          if (
+                            obj.mcpServers &&
+                            typeof obj.mcpServers === "object" &&
+                            !Array.isArray(obj.mcpServers)
+                          ) {
+                            servers = obj.mcpServers as Record<string, unknown>;
+                          } else {
+                            servers = obj;
+                          }
+
+                          const reservedNames = new Set(["mail-app-tools", "chrome-devtools"]);
+                          const validated: Record<string, McpServerConfig> = {};
+
+                          for (const [name, config] of Object.entries(servers)) {
+                            if (reservedNames.has(name)) {
+                              setMcpFormError(`"${name}" is a reserved server name`);
+                              return;
+                            }
+                            if (/\s/.test(name)) {
+                              setMcpFormError(`Server name "${name}" cannot contain spaces`);
+                              return;
+                            }
+                            if (
+                              typeof config !== "object" ||
+                              config === null ||
+                              Array.isArray(config)
+                            ) {
+                              setMcpFormError(`Config for "${name}" must be an object`);
+                              return;
+                            }
+
+                            const cfg = config as Record<string, unknown>;
+                            // Validate headers/env values are strings if present
+                            const validateStringRecord = (
+                              obj: unknown,
+                              label: string,
+                            ): Record<string, string> | null => {
+                              if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+                                setMcpFormError(`${label}s for "${name}" must be a JSON object`);
+                                return null;
+                              }
+                              for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+                                if (typeof v !== "string") {
+                                  setMcpFormError(
+                                    `${label} value for "${k}" in "${name}" must be a string`,
+                                  );
+                                  return null;
+                                }
+                              }
+                              return obj as Record<string, string>;
+                            };
+                            // Detect transport: has "url" → http/sse, has "command" → stdio
+                            if (typeof cfg.url === "string") {
+                              if (cfg.type && cfg.type !== "http" && cfg.type !== "sse") {
+                                setMcpFormError(
+                                  `Invalid transport type "${String(cfg.type)}" for "${name}" — use "http" or "sse" with url`,
+                                );
+                                return;
+                              }
+                              const type =
+                                cfg.type === "sse" ? ("sse" as const) : ("http" as const);
+                              let headers: Record<string, string> | undefined;
+                              if (cfg.headers) {
+                                const parsed = validateStringRecord(cfg.headers, "Header");
+                                if (parsed === null) return; // error already set
+                                headers = parsed;
+                              }
+                              validated[name] = {
+                                type,
+                                url: cfg.url,
+                                ...(headers ? { headers } : {}),
+                              };
+                            } else if (typeof cfg.command === "string") {
+                              let env: Record<string, string> | undefined;
+                              if (cfg.env) {
+                                const parsed = validateStringRecord(cfg.env, "Env var");
+                                if (parsed === null) return;
+                                env = parsed;
+                              }
+                              validated[name] = {
+                                type: "stdio" as const,
+                                command: cfg.command,
+                                ...(Array.isArray(cfg.args) ? { args: cfg.args.map(String) } : {}),
+                                ...(env ? { env } : {}),
+                              };
+                            } else {
+                              setMcpFormError(
+                                `Config for "${name}" needs either "url" (http/sse) or "command" (stdio)`,
+                              );
+                              return;
+                            }
+                          }
+
+                          if (Object.keys(validated).length === 0) {
+                            setMcpFormError("No servers found in JSON");
+                            return;
+                          }
+
+                          setMcpServers(validated);
                           setIsMcpEditing(false);
                           setMcpFormError(null);
                           setIsSavingMcp(true);
                           try {
-                            await window.api.settings.set({ mcpServers: undefined });
+                            await window.api.settings.set({ mcpServers: validated });
                           } finally {
                             setIsSavingMcp(false);
                           }
-                          return;
-                        }
-
-                        let parsed: unknown;
-                        try {
-                          parsed = JSON.parse(text);
-                        } catch {
-                          setMcpFormError("Invalid JSON");
-                          return;
-                        }
-                        if (
-                          typeof parsed !== "object" ||
-                          parsed === null ||
-                          Array.isArray(parsed)
-                        ) {
-                          setMcpFormError("Expected a JSON object");
-                          return;
-                        }
-
-                        // Accept either { "mcpServers": { ... } } or { "serverName": { ... } } directly
-                        const obj = parsed as Record<string, unknown>;
-                        let servers: Record<string, unknown>;
-                        if (
-                          obj.mcpServers &&
-                          typeof obj.mcpServers === "object" &&
-                          !Array.isArray(obj.mcpServers)
-                        ) {
-                          servers = obj.mcpServers as Record<string, unknown>;
-                        } else {
-                          servers = obj;
-                        }
-
-                        const reservedNames = new Set(["mail-app-tools", "chrome-devtools"]);
-                        const validated: Record<string, McpServerConfig> = {};
-
-                        for (const [name, config] of Object.entries(servers)) {
-                          if (reservedNames.has(name)) {
-                            setMcpFormError(`"${name}" is a reserved server name`);
-                            return;
-                          }
-                          if (/\s/.test(name)) {
-                            setMcpFormError(`Server name "${name}" cannot contain spaces`);
-                            return;
-                          }
-                          if (
-                            typeof config !== "object" ||
-                            config === null ||
-                            Array.isArray(config)
-                          ) {
-                            setMcpFormError(`Config for "${name}" must be an object`);
-                            return;
-                          }
-
-                          const cfg = config as Record<string, unknown>;
-                          // Validate headers/env values are strings if present
-                          const validateStringRecord = (
-                            obj: unknown,
-                            label: string,
-                          ): Record<string, string> | null => {
-                            if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-                              setMcpFormError(`${label}s for "${name}" must be a JSON object`);
-                              return null;
-                            }
-                            for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-                              if (typeof v !== "string") {
-                                setMcpFormError(
-                                  `${label} value for "${k}" in "${name}" must be a string`,
-                                );
-                                return null;
-                              }
-                            }
-                            return obj as Record<string, string>;
-                          };
-                          // Detect transport: has "url" → http/sse, has "command" → stdio
-                          if (typeof cfg.url === "string") {
-                            if (cfg.type && cfg.type !== "http" && cfg.type !== "sse") {
-                              setMcpFormError(
-                                `Invalid transport type "${String(cfg.type)}" for "${name}" — use "http" or "sse" with url`,
-                              );
-                              return;
-                            }
-                            const type = cfg.type === "sse" ? ("sse" as const) : ("http" as const);
-                            let headers: Record<string, string> | undefined;
-                            if (cfg.headers) {
-                              const parsed = validateStringRecord(cfg.headers, "Header");
-                              if (parsed === null) return; // error already set
-                              headers = parsed;
-                            }
-                            validated[name] = {
-                              type,
-                              url: cfg.url,
-                              ...(headers ? { headers } : {}),
-                            };
-                          } else if (typeof cfg.command === "string") {
-                            let env: Record<string, string> | undefined;
-                            if (cfg.env) {
-                              const parsed = validateStringRecord(cfg.env, "Env var");
-                              if (parsed === null) return;
-                              env = parsed;
-                            }
-                            validated[name] = {
-                              type: "stdio" as const,
-                              command: cfg.command,
-                              ...(Array.isArray(cfg.args) ? { args: cfg.args.map(String) } : {}),
-                              ...(env ? { env } : {}),
-                            };
-                          } else {
-                            setMcpFormError(
-                              `Config for "${name}" needs either "url" (http/sse) or "command" (stdio)`,
-                            );
-                            return;
-                          }
-                        }
-
-                        if (Object.keys(validated).length === 0) {
-                          setMcpFormError("No servers found in JSON");
-                          return;
-                        }
-
-                        setMcpServers(validated);
-                        setIsMcpEditing(false);
-                        setMcpFormError(null);
-                        setIsSavingMcp(true);
-                        try {
-                          await window.api.settings.set({ mcpServers: validated });
-                        } finally {
-                          setIsSavingMcp(false);
-                        }
-                      }}
-                      disabled={isSavingMcp}
-                      className="px-4 py-1.5 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 disabled:opacity-50 transition-colors"
-                    >
-                      {isSavingMcp ? "Saving..." : "Save"}
-                    </button>
+                        }}
+                        disabled={isSavingMcp}
+                        className="px-4 py-1.5 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 disabled:opacity-50 transition-colors"
+                      >
+                        {isSavingMcp ? "Saving..." : "Save"}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <button
-                  onClick={() => {
-                    // Pre-populate the textarea with existing config for editing
-                    if (Object.keys(mcpServers).length > 0) {
-                      setMcpJsonText(JSON.stringify({ mcpServers }, null, 2));
-                    } else {
-                      setMcpJsonText("");
-                    }
-                    setIsMcpEditing(true);
-                    setMcpFormError(null);
-                  }}
-                  className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
-                >
-                  {Object.keys(mcpServers).length > 0 ? "Edit MCP Config" : "+ Add MCP Server"}
-                </button>
-              )}
-            </div>
-
-            {/* CLI Tools */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
-              <div className="mb-4">
-                <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
-                  CLI Tools
-                </h4>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  Allow the agent to run specific CLI commands. Each command becomes a dedicated
-                  tool the agent can call.
-                </p>
+                ) : (
+                  <button
+                    onClick={() => {
+                      // Pre-populate the textarea with existing config for editing
+                      if (Object.keys(mcpServers).length > 0) {
+                        setMcpJsonText(JSON.stringify({ mcpServers }, null, 2));
+                      } else {
+                        setMcpJsonText("");
+                      }
+                      setIsMcpEditing(true);
+                      setMcpFormError(null);
+                    }}
+                    className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
+                  >
+                    {Object.keys(mcpServers).length > 0 ? "Edit MCP Config" : "+ Add MCP Server"}
+                  </button>
+                )}
               </div>
 
-              <div className="space-y-3">
-                {cliTools.map((tool, idx) => (
-                  <div
-                    key={tool._key}
-                    className="p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg space-y-2"
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={tool.command}
+              {/* CLI Tools */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
+                <div className="mb-4">
+                  <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
+                    CLI Tools
+                  </h4>
+                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                    Allow the agent to run specific CLI commands. Each command becomes a dedicated
+                    tool the agent can call.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {cliTools.map((tool, idx) => (
+                    <div
+                      key={tool._key}
+                      className="p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg space-y-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={tool.command}
+                          onChange={(e) => {
+                            const updated = [...cliTools];
+                            updated[idx] = { ...updated[idx], command: e.target.value };
+                            setCliTools(updated);
+                          }}
+                          placeholder="e.g. curl, python3, jq"
+                          className="flex-1 px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 font-mono"
+                        />
+                        <button
+                          onClick={() => {
+                            setCliTools(cliTools.filter((_, i) => i !== idx));
+                          }}
+                          className="p-1.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                          title="Remove tool"
+                        >
+                          <svg
+                            className="w-4 h-4"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M6 18L18 6M6 6l12 12"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                      <textarea
+                        value={tool.instructions}
                         onChange={(e) => {
                           const updated = [...cliTools];
-                          updated[idx] = { ...updated[idx], command: e.target.value };
+                          updated[idx] = { ...updated[idx], instructions: e.target.value };
                           setCliTools(updated);
                         }}
-                        placeholder="e.g. curl, python3, jq"
+                        placeholder="Instructions for when to use this tool (optional)"
+                        rows={2}
+                        className="w-full px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
+                      />
+                    </div>
+                  ))}
+
+                  <button
+                    onClick={() =>
+                      setCliTools([
+                        ...cliTools,
+                        { command: "", instructions: "", _key: nextCliToolKey() },
+                      ])
+                    }
+                    className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
+                  >
+                    + Add CLI Tool
+                  </button>
+                </div>
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={async () => {
+                      setIsSavingCliTools(true);
+                      setCliToolsSaved(false);
+                      try {
+                        // Filter out empty commands and strip internal _key before saving
+                        const validTools = cliTools.filter((t) => t.command.trim());
+                        const toSave = validTools.map(({ _key, ...rest }) => rest);
+                        await window.api.settings.set({
+                          cliTools: toSave.length > 0 ? toSave : undefined,
+                        });
+                        queryClient.invalidateQueries({ queryKey: ["general-config"] });
+                        setCliTools(validTools);
+                        setCliToolsSaved(true);
+                        setTimeout(() => setCliToolsSaved(false), 2000);
+                      } finally {
+                        setIsSavingCliTools(false);
+                      }
+                    }}
+                    disabled={isSavingCliTools}
+                    className={`px-4 py-2 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors ${
+                      cliToolsSaved
+                        ? "bg-green-600 dark:bg-green-500"
+                        : "bg-purple-600 hover:bg-purple-700"
+                    }`}
+                  >
+                    {isSavingCliTools ? "Saving..." : cliToolsSaved ? "Saved" : "Save"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Extra PATH Directories */}
+              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
+                <div className="mb-4">
+                  <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
+                    Additional Tool Directories
+                  </h4>
+                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                    Extra directories to add to the system PATH so agents can find CLI tools
+                    installed in non-standard locations.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {extraPathDirs.map((dir, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={dir}
+                        onChange={(e) => {
+                          const updated = [...extraPathDirs];
+                          updated[idx] = e.target.value;
+                          setExtraPathDirs(updated);
+                        }}
+                        placeholder="/path/to/tools/bin"
                         className="flex-1 px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 font-mono"
                       />
                       <button
-                        onClick={() => {
-                          setCliTools(cliTools.filter((_, i) => i !== idx));
-                        }}
+                        onClick={() => setExtraPathDirs(extraPathDirs.filter((_, i) => i !== idx))}
                         className="p-1.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                        title="Remove tool"
+                        title="Remove directory"
                       >
                         <svg
                           className="w-4 h-4"
@@ -2497,402 +2328,96 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                         </svg>
                       </button>
                     </div>
-                    <textarea
-                      value={tool.instructions}
-                      onChange={(e) => {
-                        const updated = [...cliTools];
-                        updated[idx] = { ...updated[idx], instructions: e.target.value };
-                        setCliTools(updated);
-                      }}
-                      placeholder="Instructions for when to use this tool (optional)"
-                      rows={2}
-                      className="w-full px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
-                    />
-                  </div>
-                ))}
+                  ))}
 
-                <button
-                  onClick={() =>
-                    setCliTools([
-                      ...cliTools,
-                      { command: "", instructions: "", _key: nextCliToolKey() },
-                    ])
-                  }
-                  className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
-                >
-                  + Add CLI Tool
-                </button>
+                  <button
+                    onClick={() => setExtraPathDirs([...extraPathDirs, ""])}
+                    className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
+                  >
+                    + Add Directory
+                  </button>
+                </div>
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={async () => {
+                      setIsSavingPathDirs(true);
+                      setPathDirsSaved(false);
+                      try {
+                        const validDirs = extraPathDirs.filter((d) => d.trim());
+                        await window.api.settings.set({
+                          extraPathDirs: validDirs.length > 0 ? validDirs : undefined,
+                        });
+                        queryClient.invalidateQueries({ queryKey: ["general-config"] });
+                        setExtraPathDirs(validDirs);
+                        setPathDirsSaved(true);
+                        setTimeout(() => setPathDirsSaved(false), 2000);
+                      } finally {
+                        setIsSavingPathDirs(false);
+                      }
+                    }}
+                    disabled={isSavingPathDirs}
+                    className={`px-4 py-2 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors ${
+                      pathDirsSaved
+                        ? "bg-green-600 dark:bg-green-500"
+                        : "bg-purple-600 hover:bg-purple-700"
+                    }`}
+                  >
+                    {isSavingPathDirs ? "Saving..." : pathDirsSaved ? "Saved" : "Save"}
+                  </button>
+                </div>
               </div>
 
-              <div className="mt-4 flex justify-end">
-                <button
-                  onClick={async () => {
-                    setIsSavingCliTools(true);
-                    setCliToolsSaved(false);
-                    try {
-                      // Filter out empty commands and strip internal _key before saving
-                      const validTools = cliTools.filter((t) => t.command.trim());
-                      const toSave = validTools.map(({ _key, ...rest }) => rest);
-                      await window.api.settings.set({
-                        cliTools: toSave.length > 0 ? toSave : undefined,
-                      });
-                      queryClient.invalidateQueries({ queryKey: ["general-config"] });
-                      setCliTools(validTools);
-                      setCliToolsSaved(true);
-                      setTimeout(() => setCliToolsSaved(false), 2000);
-                    } finally {
-                      setIsSavingCliTools(false);
-                    }
-                  }}
-                  disabled={isSavingCliTools}
-                  className={`px-4 py-2 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors ${
-                    cliToolsSaved
-                      ? "bg-green-600 dark:bg-green-500"
-                      : "bg-purple-600 hover:bg-purple-700"
-                  }`}
-                >
-                  {isSavingCliTools ? "Saving..." : cliToolsSaved ? "Saved" : "Save"}
-                </button>
-              </div>
-            </div>
-
-            {/* Extra PATH Directories */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-6">
-              <div className="mb-4">
-                <h4 className="text-base font-medium text-gray-900 dark:text-gray-100">
-                  Additional Tool Directories
-                </h4>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  Extra directories to add to the system PATH so agents can find CLI tools installed
-                  in non-standard locations.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                {extraPathDirs.map((dir, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={dir}
-                      onChange={(e) => {
-                        const updated = [...extraPathDirs];
-                        updated[idx] = e.target.value;
-                        setExtraPathDirs(updated);
-                      }}
-                      placeholder="/path/to/tools/bin"
-                      className="flex-1 px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 font-mono"
-                    />
-                    <button
-                      onClick={() => setExtraPathDirs(extraPathDirs.filter((_, i) => i !== idx))}
-                      className="p-1.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                      title="Remove directory"
-                    >
-                      <svg
-                        className="w-4 h-4"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M6 18L18 6M6 6l12 12"
-                        />
-                      </svg>
-                    </button>
-                  </div>
-                ))}
-
-                <button
-                  onClick={() => setExtraPathDirs([...extraPathDirs, ""])}
-                  className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
-                >
-                  + Add Directory
-                </button>
-              </div>
-
-              <div className="mt-4 flex justify-end">
-                <button
-                  onClick={async () => {
-                    setIsSavingPathDirs(true);
-                    setPathDirsSaved(false);
-                    try {
-                      const validDirs = extraPathDirs.filter((d) => d.trim());
-                      await window.api.settings.set({
-                        extraPathDirs: validDirs.length > 0 ? validDirs : undefined,
-                      });
-                      queryClient.invalidateQueries({ queryKey: ["general-config"] });
-                      setExtraPathDirs(validDirs);
-                      setPathDirsSaved(true);
-                      setTimeout(() => setPathDirsSaved(false), 2000);
-                    } finally {
-                      setIsSavingPathDirs(false);
-                    }
-                  }}
-                  disabled={isSavingPathDirs}
-                  className={`px-4 py-2 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors ${
-                    pathDirsSaved
-                      ? "bg-green-600 dark:bg-green-500"
-                      : "bg-purple-600 hover:bg-purple-700"
-                  }`}
-                >
-                  {isSavingPathDirs ? "Saving..." : pathDirsSaved ? "Saved" : "Save"}
-                </button>
+              {/* Agent Capabilities Info */}
+              <div className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300">
+                <p className="font-medium mb-2">Available agent capabilities:</p>
+                <ul className="list-disc list-inside space-y-1">
+                  <li>
+                    <strong>Email tools:</strong> Read, search, archive, label, draft, and send
+                    emails
+                  </li>
+                  <li>
+                    <strong>Analysis:</strong> Analyze emails and look up sender profiles
+                  </li>
+                  <li>
+                    <strong>Web search:</strong> Search the web for context
+                  </li>
+                  <li>
+                    <strong>Browser:</strong> Navigate and extract from web pages (requires Chrome
+                    debugging)
+                  </li>
+                  <li>
+                    <strong>Custom MCP:</strong> Any tools provided by your configured MCP servers
+                  </li>
+                  <li>
+                    <strong>CLI tools:</strong> Run configured CLI commands
+                  </li>
+                  <li>
+                    <strong>Batch operations:</strong> Modify labels on multiple emails at once
+                  </li>
+                </ul>
               </div>
             </div>
+          )}
 
-            {/* Agent Capabilities Info */}
-            <div className="bg-gray-50 dark:bg-gray-800/50 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300">
-              <p className="font-medium mb-2">Available agent capabilities:</p>
-              <ul className="list-disc list-inside space-y-1">
-                <li>
-                  <strong>Email tools:</strong> Read, search, archive, label, draft, and send emails
-                </li>
-                <li>
-                  <strong>Analysis:</strong> Analyze emails and look up sender profiles
-                </li>
-                <li>
-                  <strong>Web search:</strong> Search the web for context
-                </li>
-                <li>
-                  <strong>Browser:</strong> Navigate and extract from web pages (requires Chrome
-                  debugging)
-                </li>
-                <li>
-                  <strong>Custom MCP:</strong> Any tools provided by your configured MCP servers
-                </li>
-                <li>
-                  <strong>CLI tools:</strong> Run configured CLI commands
-                </li>
-                <li>
-                  <strong>Batch operations:</strong> Modify labels on multiple emails at once
-                </li>
-              </ul>
+          {activeTab === "extensions" && <ExtensionsTab />}
+
+          {activeTab === "labels" && (
+            <div className="max-w-3xl mx-auto">
+              {generalConfig && generalConfigFresh ? (
+                <LabelsSettings config={generalConfig} />
+              ) : (
+                <p className="text-sm text-gray-500 dark:text-gray-400">Loading labels…</p>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === "extensions" && <ExtensionsTab />}
-
-        {activeTab === "labels" && (
-          <div className="max-w-3xl mx-auto">
-            {generalConfig && generalConfigFresh ? (
-              <LabelsSettings config={generalConfig} />
-            ) : (
-              <p className="text-sm text-gray-500 dark:text-gray-400">Loading labels…</p>
-            )}
-          </div>
-        )}
-
-        {activeTab === "usage" && (
-          <div className="max-w-3xl mx-auto">
-            <UsageCostSection />
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---- Usage / Cost Tracking ----
-
-interface UsageStats {
-  today: { totalCostCents: number; totalCalls: number };
-  thisWeek: { totalCostCents: number; totalCalls: number };
-  thisMonth: { totalCostCents: number; totalCalls: number };
-  byModel: Array<{ model: string; costCents: number; calls: number }>;
-  byCaller: Array<{ caller: string; costCents: number; calls: number }>;
-}
-
-interface LlmCallRecord {
-  id: string;
-  created_at: string;
-  model: string;
-  caller: string;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_create_tokens: number;
-  cost_cents: number;
-  duration_ms: number;
-  success: number;
-  error_message: string | null;
-}
-
-const formatCost = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-
-function UsageCostSection() {
-  const { data: statsResult } = useQuery({
-    queryKey: ["usage-stats"],
-    queryFn: () => window.api.usage.getStats() as Promise<{ success: boolean; data: UsageStats }>,
-    refetchOnWindowFocus: true,
-    staleTime: 30_000,
-  });
-
-  const { data: historyResult } = useQuery({
-    queryKey: ["call-history"],
-    queryFn: () =>
-      window.api.usage.getCallHistory(50) as Promise<{ success: boolean; data: LlmCallRecord[] }>,
-    refetchOnWindowFocus: true,
-    staleTime: 30_000,
-  });
-
-  const stats = statsResult?.success ? statsResult.data : null;
-  const history = historyResult?.success ? historyResult.data : null;
-
-  return (
-    <div className="space-y-6 mt-8 border-t border-gray-200 dark:border-gray-700 pt-6">
-      <div>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-1">
-          AI Usage & Costs
-        </h3>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Token usage and estimated costs for Claude API calls (last 30 days).
-        </p>
-      </div>
-
-      {/* Summary cards */}
-      <div className="grid grid-cols-3 gap-4">
-        {(
-          [
-            ["Today", stats?.today],
-            ["This Week", stats?.thisWeek],
-            ["This Month", stats?.thisMonth],
-          ] as const
-        ).map(([label, bucket]) => (
-          <div
-            key={label}
-            className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4"
-          >
-            <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-              {label}
-            </p>
-            <p className="text-2xl font-semibold text-gray-900 dark:text-gray-100 mt-1">
-              {formatCost(bucket?.totalCostCents ?? 0)}
-            </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {bucket?.totalCalls ?? 0} calls
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* Breakdown by Caller */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4">
-        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">By Caller</h4>
-        {stats?.byCaller && stats.byCaller.length > 0 ? (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700">
-                <th className="pb-2 font-medium">Caller</th>
-                <th className="pb-2 font-medium text-right">Cost</th>
-                <th className="pb-2 font-medium text-right">Calls</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.byCaller.map((row) => (
-                <tr key={row.caller} className="border-b border-gray-50 dark:border-gray-700/50">
-                  <td className="py-1.5 text-gray-900 dark:text-gray-100">{row.caller}</td>
-                  <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                    {formatCost(row.costCents)}
-                  </td>
-                  <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                    {row.calls}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="text-sm text-gray-400 dark:text-gray-500">No usage data yet.</p>
-        )}
-      </div>
-
-      {/* Breakdown by Model */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4">
-        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">By Model</h4>
-        {stats?.byModel && stats.byModel.length > 0 ? (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700">
-                <th className="pb-2 font-medium">Model</th>
-                <th className="pb-2 font-medium text-right">Cost</th>
-                <th className="pb-2 font-medium text-right">Calls</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.byModel.map((row) => (
-                <tr key={row.model} className="border-b border-gray-50 dark:border-gray-700/50">
-                  <td className="py-1.5 text-gray-900 dark:text-gray-100 font-mono text-xs">
-                    {row.model}
-                  </td>
-                  <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                    {formatCost(row.costCents)}
-                  </td>
-                  <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                    {row.calls}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="text-sm text-gray-400 dark:text-gray-500">No usage data yet.</p>
-        )}
-      </div>
-
-      {/* Recent Calls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-600 p-4">
-        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">Recent Calls</h4>
-        {history && history.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700">
-                  <th className="pb-2 font-medium">Time</th>
-                  <th className="pb-2 font-medium">Caller</th>
-                  <th className="pb-2 font-medium">Model</th>
-                  <th className="pb-2 font-medium text-right">Tokens (in/out)</th>
-                  <th className="pb-2 font-medium text-right">Cost</th>
-                  <th className="pb-2 font-medium text-right">Duration</th>
-                  <th className="pb-2 font-medium text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((row) => (
-                  <tr key={row.id} className="border-b border-gray-50 dark:border-gray-700/50">
-                    <td className="py-1.5 text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                      {new Date(row.created_at.replace(" ", "T") + "Z").toLocaleString()}
-                    </td>
-                    <td className="py-1.5 text-gray-900 dark:text-gray-100">{row.caller}</td>
-                    <td className="py-1.5 text-gray-700 dark:text-gray-300 font-mono">
-                      {row.model}
-                    </td>
-                    <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                      {row.input_tokens.toLocaleString()} / {row.output_tokens.toLocaleString()}
-                    </td>
-                    <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                      {formatCost(row.cost_cents)}
-                    </td>
-                    <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                      {(row.duration_ms / 1000).toFixed(1)}s
-                    </td>
-                    <td className="py-1.5 text-center">
-                      <span
-                        className={`inline-block w-2 h-2 rounded-full ${
-                          row.success ? "bg-green-500" : "bg-red-500"
-                        }`}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-400 dark:text-gray-500">No calls recorded yet.</p>
-        )}
+          {activeTab === "usage" && (
+            <div className="max-w-3xl mx-auto">
+              <UsageCostSection />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

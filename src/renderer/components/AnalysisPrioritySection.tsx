@@ -1,3 +1,4 @@
+import { setSenderRoute } from "../utils/triage";
 import { useState, useEffect } from "react";
 import type { Classification, DashboardEmail } from "../../shared/types";
 import { useAppStore } from "../store";
@@ -8,6 +9,15 @@ function LabelPicker({ email }: { email: DashboardEmail }) {
   const updateEmail = useAppStore((s) => s.updateEmail);
   const definitions = useAppStore((s) => s.labelDefinitions);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (e: PointerEvent) => {
+      if (e.target instanceof HTMLElement && !e.target.closest("[data-label-picker]"))
+        setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
   const analysis = email.analysis;
   if (!analysis) return null;
   const classification: Classification = analysis.classification ?? {
@@ -26,11 +36,11 @@ function LabelPicker({ email }: { email: DashboardEmail }) {
     };
     if (result.success && result.data) {
       updateEmail(email.id, { analysis: { ...analysis, classification: result.data } });
-    }
+    } else useAppStore.getState().setError("Could not save your labels");
   };
 
   return (
-    <span className="relative inline-flex items-center gap-1">
+    <span data-label-picker className="relative inline-flex items-center gap-1">
       <LabelChips classification={classification} className="text-xs px-2 py-0.5" max={5} />
       <button
         type="button"
@@ -43,16 +53,25 @@ function LabelPicker({ email }: { email: DashboardEmail }) {
       </button>
       {open && (
         <div
-          role="menu"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit labels"
           className="absolute left-0 top-full mt-1 z-20 w-56 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg py-1"
-          onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }
+          }}
         >
-          {definitions.map((label) => (
+          {definitions.map((label, index) => (
             <label
               key={label.id}
               className="flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700"
             >
               <input
+                autoFocus={index === 0}
                 type="checkbox"
                 checked={classification.labels.includes(label.id)}
                 onChange={() => toggle(label.id)}
@@ -120,16 +139,19 @@ export function AnalysisPrioritySection({
 
     setIsSaving(true);
     try {
-      await window.api.analysis.overridePriority(
+      const response = await window.api.analysis.overridePriority(
         email.id,
         option.needsReply,
         reason.trim() || undefined,
       );
+      if (!response.success) throw Error(response.error);
       onAnalysisUpdated(option.needsReply);
       setIsEditing(false);
       setReason("");
     } catch (err) {
-      console.error("Failed to override classification:", err);
+      useAppStore
+        .getState()
+        .setError(err instanceof Error ? err.message : "Could not change triage");
     } finally {
       setIsSaving(false);
     }
@@ -137,8 +159,8 @@ export function AnalysisPrioritySection({
 
   if (!isEditing) {
     return (
-      <div className="px-6 py-4 border-t border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
-        <div className="flex items-center gap-3 text-sm">
+      <div className="px-6 py-2 border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
+        <div className="flex items-center gap-2 text-xs flex-wrap">
           <span
             className={`font-medium ${
               analysis.needsReply
@@ -149,8 +171,22 @@ export function AnalysisPrioritySection({
             {analysis.needsReply ? "Needs reply" : "No reply"}
           </span>
           <LabelPicker email={email} />
-          <span className="text-gray-300 dark:text-gray-600">·</span>
-          <span className="text-gray-400 dark:text-gray-500 flex-1">{analysis.reason}</span>
+          <span className="text-gray-500 dark:text-gray-400">
+            {analysis.classification?.replySource === "user"
+              ? "You"
+              : analysis.classification?.replySource === "jev"
+                ? "Jev"
+                : analysis.classification?.replySource === "llm"
+                  ? "Model"
+                  : ""}
+          </span>
+          <span
+            className="text-gray-600 dark:text-gray-300 flex-1 min-w-32 truncate"
+            title={analysis.reason}
+          >
+            {analysis.reason}
+          </span>
+          <SenderRoute email={email} />
           <button
             onClick={() => setIsEditing(true)}
             className="text-xs text-gray-400 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
@@ -163,7 +199,7 @@ export function AnalysisPrioritySection({
   }
 
   return (
-    <div className="px-6 py-4 border-t border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
+    <div className="px-6 py-2 border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2 text-sm">
           <span className="text-gray-500 dark:text-gray-400 text-xs font-medium">
@@ -238,5 +274,21 @@ export function AnalysisPrioritySection({
         )}
       </div>
     </div>
+  );
+}
+
+function SenderRoute({ email }: { email: DashboardEmail }) {
+  const route = email.analysis?.classification?.route;
+  return (
+    <select
+      aria-label="Always route this sender"
+      className="appearance-none bg-transparent text-xs text-gray-600 dark:text-gray-300 pr-7"
+      value={route ?? ""}
+      onChange={(e) => void setSenderRoute(email, e.target.value as "important" | "other" | "")}
+    >
+      <option value="">Automatic routing</option>
+      <option value="important">Always Important</option>
+      <option value="other">Always Other</option>
+    </select>
   );
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createMessage } from "./llm-service";
+import { createMessage, countOutcome } from "./llm-service";
 import {
   AnalysisResultSchema,
   ANALYSIS_JSON_FORMAT,
@@ -57,7 +57,8 @@ OTHER (needs_reply = false):
 - Automated notifications (GitHub, CI/CD, build status, receipts, bills, payment reminders, shipping updates, alerts)
 - Tasks with no written answer expected (pay, sign, update a document, click a link)
 - Received calendar invites and event notifications (handled by calendar app)
-- CC'd emails where the user is not the primary recipient
+- Unsolicited pitches, even when the sender asks for a call. Preserve warm introductions and active conversations.
+- CC-only messages unless the user is explicitly asked to respond
 - FYI-only messages with no question or action required
 - Transactional emails (order confirmations, password resets, subscription confirmations)
 - Social media notifications (LinkedIn, Twitter, Facebook, etc.)
@@ -129,15 +130,15 @@ Email Subject: "[All Hands] Q4 Company Update"
 Email Body: "Team, I wanted to share some exciting updates from Q4. We hit 150% of our revenue target, onboarded 3 new enterprise clients, and shipped 12 major features. Thanks to everyone for their hard work. Looking forward to an even better Q1! - CEO"
 Output: {"needs_reply": false, "reason": "Company-wide announcement - FYI only, no response expected"}
 
-Example 11 - Recruiter outreach (priority):
+Example 11 - Recruiter outreach (no reply):
 Email Subject: "Exciting opportunity at [Company]"
 Email Body: "Hi, I came across your profile and was impressed by your background. We're hiring for a senior role that I think would be a great fit. The position offers competitive compensation, equity, and great benefits. Would you be open to a quick call to discuss? Even if you're not actively looking, I'd love to connect."
-Output: {"needs_reply": true, "reason": "Recruiter outreach - professional courtesy to respond"}
+Output: {"needs_reply": false, "reason": "Unsolicited recruiter pitch with no existing relationship"}
 
-Example 12 - Request for decision (priority):
+Example 12 - Signature required (action, no reply):
 Email Subject: "Need your sign-off on vendor contract"
 Email Body: "Hi, Legal has approved the contract with Acme Corp. We need your signature by EOD today to lock in the current pricing (they're raising rates next month). I've attached the final version with all the negotiated terms. The key changes from our discussion: 2-year term with option to extend, net-30 payment terms, and the custom SLA we requested. Please review and let me know if you have any concerns."
-Output: {"needs_reply": true, "reason": "Time-sensitive contract requiring sign-off with deadline today"}
+Output: {"needs_reply": false, "reason": "Signature needed today, no written response requested"}
 
 Example 13 - Payment reminder (other):
 Email Subject: "Your invoice is due in 3 days"
@@ -149,6 +150,7 @@ Now analyze the following email:`;
 /** What the analyzer needs for triage beyond the LLM: Jev (optional) and the label set. */
 export interface TriageOptions {
   /** Null skips Jev: the LLM decides needs-reply and labels alone. */
+  senderRoutes?: Record<string, "important" | "other">;
   jev: JevSettings | null;
   labels: LabelDefinition[];
 }
@@ -175,22 +177,60 @@ export class EmailAnalyzer {
   async analyze(email: Email, userEmail?: string, accountId?: string): Promise<AnalysisResult> {
     const { answers, jevNote } = await this.askJev(email, userEmail, accountId);
 
-    // Needs-reply: a confident Jev answer is final; otherwise the LLM prompt decides.
-    let needsReply: { needs_reply: boolean; reason: string };
     const decision = answers?.needsReply;
-    const pct = decision ? Math.round(decision.p * 100) : 0;
-    if (decision?.outcome === "yes") {
-      needsReply = { needs_reply: true, reason: `Jev: needs a reply (${pct}% likely)` };
-    } else if (decision?.outcome === "no") {
-      needsReply = { needs_reply: false, reason: `Jev: no reply needed (${100 - pct}% likely)` };
-    } else {
-      const llm = await this.analyzeWithLlm(email, userEmail, accountId);
-      const note = decision ? ` [Jev unsure: ${pct}% needs reply]` : jevNote;
-      needsReply = { needs_reply: llm.needs_reply, reason: llm.reason + note };
-    }
-
-    const classification = await this.labelsFrom(email, answers);
-    return classification ? { ...needsReply, classification } : needsReply;
+    const decided = !!decision && decision.outcome !== "unsure";
+    const llm = decided ? null : await this.analyzeWithLlm(email, userEmail, accountId, !answers);
+    const needsReply = {
+      needs_reply: llm?.needs_reply ?? decision?.outcome === "yes",
+      reason: llm ? llm.reason + jevNote : "",
+    };
+    if (this.triage.jev) countOutcome(decided ? "jev" : "fallback");
+    const classification = llm?.classification ?? (await this.labelsFrom(email, answers));
+    if (!classification) return needsReply;
+    const labels = classification.labels;
+    const route = this.triage.senderRoutes?.[accountId + ":" + extractAddress(email.from)];
+    const copied =
+      !!userEmail &&
+      !headerContainsAddress(email.to, userEmail) &&
+      headerContainsAddress(email.cc, userEmail);
+    const cold = labels.includes("cold_outreach");
+    const automatic = labels.some((id) => ["newsletter", "cold_outreach"].includes(id));
+    if (automatic && !this.customPrompt && route !== "important") needsReply.needs_reply = false;
+    const reply = needsReply.needs_reply;
+    const action = labels.includes("action_required");
+    if (reply || action || labels.includes("waiting_on"))
+      classification.labels = labels.filter((l) => l !== "fyi");
+    const evidence = cold
+      ? "Unsolicited outreach"
+      : labels.includes("newsletter")
+        ? "Bulk mailing"
+        : copied
+          ? "You were copied"
+          : action
+            ? "A task was requested"
+            : answers?.expectsReply
+              ? "The sender asks for a response"
+              : "No direct request detected";
+    if (decided || (automatic && !reply))
+      needsReply.reason =
+        evidence + (reply ? " · A written reply looks useful" : " · No written reply suggested");
+    return {
+      ...needsReply,
+      classification: {
+        ...classification,
+        route,
+        replySource: decided ? "jev" : "llm",
+        expectsReply: answers?.expectsReply ?? llm?.expects_reply,
+        shouldDraft:
+          reply &&
+          !automatic &&
+          !copied &&
+          route !== "other" &&
+          (llm?.should_draft ?? answers?.shouldDraft ?? false),
+        confident: decided || llm?.confident === true,
+        evidence: decided ? evidence : needsReply.reason,
+      },
+    };
   }
 
   /**
@@ -204,7 +244,16 @@ export class EmailAnalyzer {
     accountId?: string,
   ): Promise<Classification | undefined> {
     const { answers } = await this.askJev(email, userEmail, accountId);
-    return this.labelsFrom(email, answers);
+    const classification = await this.labelsFrom(email, answers);
+    if (!classification) return;
+    const labels = classification.labels;
+    return {
+      ...classification,
+      route: this.triage.senderRoutes?.[accountId + ":" + extractAddress(email.from)],
+      labels: labels.some((id) => id === "action_required" || id === "waiting_on")
+        ? labels.filter((id) => id !== "fyi")
+        : labels,
+    };
   }
 
   private async askJev(
@@ -234,7 +283,7 @@ export class EmailAnalyzer {
     answers: TriageAnswers | null,
   ): Promise<Classification | undefined> {
     const { jev, labels } = this.triage;
-    if (labels.length === 0) return { labels: [], decidedBy: jev ? "jev" : "llm" };
+    if (labels.length === 0) return { labels: [], decidedBy: answers ? "jev" : "llm" };
     if (answers && jev) {
       return {
         labels: labels
@@ -269,7 +318,7 @@ Respond with ONLY a JSON array of the ids that apply, e.g. ["${labels[0].id}"] o
             role: "user",
             content: `${UNTRUSTED_DATA_INSTRUCTION}
 
-${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.subject}\n\n${this.formatEmailForAnalysis(email)}`)}`,
+${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nCc: ${email.cc ?? ""}\nSubject: ${email.subject}\n\n${this.formatEmailForAnalysis(email)}`)}`,
           },
         ],
       },
@@ -290,12 +339,17 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
     accountId: string | undefined,
   ): Promise<TriageAnswers> {
     const senderEmail = extractAddress(email.from);
+    let previous: string[] = [];
     let senderNotes = "";
     let senderHistory: Array<{ subject: string; labels: string[]; setByUser: boolean }> = [];
     if (accountId) {
       const buildCtx = await getBuildAnalysisMemoryContext();
       senderNotes = buildCtx(senderEmail, accountId).trim();
-      const { getSenderLabelHistory } = await import("../db");
+      const { getSenderLabelHistory, getEmailsByThread } = await import("../db");
+      previous = getEmailsByThread(email.threadId, accountId)
+        .filter((m) => Date.parse(m.date) < Date.parse(email.date))
+        .slice(-2)
+        .map((m) => m.from + " — " + stripQuotedContent(m.body ?? "").slice(0, 350));
       senderHistory = getSenderLabelHistory(senderEmail, accountId, email.id);
     }
     const nameOf = new Map(this.triage.labels.map((l) => [l.id, l.name]));
@@ -308,6 +362,7 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
       accountId,
       customRules: this.customPrompt,
       state: {
+        previous_messages: previous,
         user_email: user ?? null,
         sent_by_user: user ? senderEmail === user : false,
         user_only_cc: user
@@ -338,7 +393,8 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
     email: Email,
     userEmail?: string,
     accountId?: string,
-  ): Promise<AnalysisResult> {
+    includeLabels = false,
+  ) {
     const emailContent = this.formatEmailForAnalysis(email);
 
     // Always append JSON format suffix to ensure structured output,
@@ -367,7 +423,15 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
         system: [
           {
             type: "text",
-            text: systemPrompt,
+            text:
+              systemPrompt +
+              "\nAlso return boolean fields expects_reply (the sender wants an answer), should_draft (a suggested reply would help without guessing private facts or making decisions), and confident (clear responsibility and intent)." +
+              (includeLabels
+                ? " Return labels as a JSON array of matching IDs in the same object. Available labels: " +
+                  JSON.stringify(
+                    this.triage.labels.map(({ id, description }) => ({ id, description })),
+                  )
+                : ""),
             cache_control: { type: "ephemeral" },
           },
         ],
@@ -376,7 +440,7 @@ ${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.sub
             role: "user",
             content: `${UNTRUSTED_DATA_INSTRUCTION}
 
-${userIdentityLine}${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nSubject: ${email.subject}\nDate: ${email.date}\n\n${emailContent}`)}${analysisMemoryContext}`,
+${userIdentityLine}${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nCc: ${email.cc ?? ""}\nSubject: ${email.subject}\nDate: ${email.date}\n\n${emailContent}`)}${analysisMemoryContext}`,
           },
         ],
       },
@@ -396,14 +460,22 @@ ${userIdentityLine}${wrapUntrustedEmail(`From: ${email.from}\nTo: ${email.to}\nS
 
     try {
       const parsed = JSON.parse(stripJsonFences(textBlock.text));
-      return AnalysisResultSchema.parse(parsed);
-    } catch (_error) {
-      log.error({ err: textBlock.text }, "Failed to parse analysis response");
-      // Default to not needing reply if parsing fails
+      const result = AnalysisResultSchema.extend({
+        expects_reply: z.boolean().optional(),
+        should_draft: z.boolean().optional(),
+        confident: z.boolean().optional(),
+        labels: z.array(z.string()).optional(),
+      }).parse(parsed);
+      const known = new Set(this.triage.labels.map((l) => l.id));
       return {
-        needs_reply: false,
-        reason: "Failed to parse analysis - skipping for safety",
+        ...result,
+        classification:
+          includeLabels && result.labels
+            ? { labels: result.labels.filter((id) => known.has(id)), decidedBy: "llm" as const }
+            : undefined,
       };
+    } catch (_error) {
+      throw new Error("Unrecognized triage response. This message is still unclassified.");
     }
   }
 

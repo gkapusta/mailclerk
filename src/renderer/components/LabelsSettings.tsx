@@ -91,6 +91,10 @@ export function LabelsSettings({ config }: { config: Config }) {
       setNotes((n) => ({ ...n, [id]: note }));
       if (!target) setIdea("");
       setStatus("Drafted. Review it, then save.");
+    } catch (error) {
+      setStatus(
+        error instanceof Error ? error.message : "Could not update labels. Please try again.",
+      );
     } finally {
       setDrafting(null);
     }
@@ -149,6 +153,10 @@ export function LabelsSettings({ config }: { config: Config }) {
       } else {
         setStatus("Saved. New emails use these labels.");
       }
+    } catch (error) {
+      setStatus(
+        error instanceof Error ? error.message : "Could not update labels. Please try again.",
+      );
     } finally {
       setSaving(false);
     }

@@ -1,3 +1,4 @@
+import type { DraftContent } from "../../shared/types";
 /**
  * Syncs local drafts to Gmail so they're accessible from other email clients.
  * All operations are best-effort — failures are logged but never thrown,
@@ -88,16 +89,31 @@ async function syncDraftToGmail(
     const inReplyTo = parentMessageId || undefined;
     const references = parentMessageId || undefined;
 
-    const result = await client.createDraft({
-      to,
-      subject,
-      body,
-      threadId: email.threadId,
-      cc,
-      bcc,
-      inReplyTo,
-      references,
-    });
+    const rich = email.draft?.rich;
+    const result = rich
+      ? await client.createFullDraft({
+          to: rich.to ?? (to ? [to] : []),
+          cc: rich.cc ?? cc,
+          bcc: rich.bcc ?? bcc,
+          subject: rich.subject ?? subject,
+          from: rich.from,
+          bodyHtml: rich.bodyHtml,
+          bodyText: body,
+          attachments: rich.attachments,
+          threadId: email.threadId,
+          inReplyTo,
+          references,
+        })
+      : await client.createDraft({
+          to,
+          subject,
+          body,
+          threadId: email.threadId,
+          cc,
+          bcc,
+          inReplyTo,
+          references,
+        });
 
     // Only store the Gmail draft ID — preserve whatever status the caller set
     updateDraftGmailId(emailId, result.id);
@@ -125,6 +141,7 @@ export function saveDraftAndSync(
   bcc?: string[],
   composeMode?: string,
   to?: string[],
+  rich?: DraftContent,
 ): void {
   // Read old Gmail draft ID BEFORE saveDraft clears it
   const oldGmailDraftId = getEmail(emailId)?.draft?.gmailDraftId;
@@ -142,7 +159,7 @@ export function saveDraftAndSync(
         ...(composeMode !== undefined ? { composeMode } : {}),
       }
     : undefined;
-  saveDraft(emailId, body, status, undefined, draftOptions);
+  saveDraft(emailId, body, status, undefined, { ...draftOptions, rich });
 
   // Re-read from DB to catch COALESCE-preserved values (e.g. on refine/edit
   // where composeMode/to/cc/bcc aren't passed but exist in the DB)

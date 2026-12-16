@@ -1,3 +1,5 @@
+import type { LocalDraft } from "../../shared/types";
+import { snapshotAttachments } from "../services/outbox-service";
 import { ipcMain, BrowserWindow } from "electron";
 import { randomUUID } from "crypto";
 import {
@@ -12,8 +14,8 @@ import {
   type ScheduledMessageRow,
 } from "../db";
 import { scheduledSendService } from "../services/scheduled-send-service";
-import { reminderService } from "../services/reminder-service";
-import { getEmailSyncService } from "./sync.ipc";
+
+import { recoverDraft } from "../services/recover-draft";
 import type {
   IpcResponse,
   ScheduledMessage,
@@ -82,7 +84,12 @@ export function registerScheduledSendIpc(): void {
           bodyText: options.bodyText,
           inReplyTo: options.inReplyTo,
           references: options.references,
-          attachments: options.attachments,
+          attachments: await snapshotAttachments(options.attachments),
+          delivery: {
+            isForward: options.isForward,
+            remindAt: options.remindAt,
+            archiveThreadId: options.archiveThreadId,
+          },
           scheduledAt: options.scheduledAt,
           createdAt: now,
         });
@@ -94,11 +101,6 @@ export function registerScheduledSendIpc(): void {
         const row = getScheduledMessage(id);
         if (!row) {
           return { success: false, error: "Failed to retrieve scheduled message" };
-        }
-
-        // A new thread has no id until it's sent, so only replies can carry a reminder.
-        if (options.remindAt && options.threadId) {
-          reminderService.set(options.accountId, options.threadId, options.remindAt);
         }
 
         // Broadcast stats update
@@ -133,7 +135,7 @@ export function registerScheduledSendIpc(): void {
   // Cancel a scheduled message (converts it to a Gmail draft so content isn't lost)
   ipcMain.handle(
     "scheduled-send:cancel",
-    async (_, { id }: { id: string }): Promise<IpcResponse<{ draftId?: string }>> => {
+    async (_, { id }: { id: string }): Promise<IpcResponse<LocalDraft>> => {
       try {
         const row = getScheduledMessage(id);
         if (!row) {
@@ -143,40 +145,9 @@ export function registerScheduledSendIpc(): void {
           return { success: false, error: `Cannot cancel message in '${row.status}' state` };
         }
 
-        // Try to save content as a Gmail draft so it's not lost
-        let draftId: string | undefined;
-        const syncService = getEmailSyncService();
-        const client = syncService.getClientForAccount(row.accountId);
-        if (client) {
-          try {
-            const draft = await client.createFullDraft({
-              from: row.from || undefined,
-              to: row.to,
-              cc: row.cc,
-              bcc: row.bcc,
-              subject: row.subject,
-              bodyHtml: row.bodyHtml || undefined,
-              bodyText: row.bodyText || undefined,
-              threadId: row.threadId || undefined,
-              inReplyTo: row.inReplyTo || undefined,
-              references: row.references || undefined,
-              attachments: row.attachments,
-            });
-            draftId = draft.id;
-            log.info(`[ScheduledSend] Created Gmail draft ${draftId} from cancelled message ${id}`);
-          } catch (draftError) {
-            // Draft creation is best-effort; still cancel the scheduled message
-            log.warn(
-              { err: draftError },
-              `[ScheduledSend] Failed to create draft for cancelled message ${id}`,
-            );
-          }
-        }
-
-        updateScheduledMessageStatus(id, "cancelled");
-        log.info(`[ScheduledSend] Cancelled message ${id}`);
+        const draft = recoverDraft(row, () => updateScheduledMessageStatus(id, "cancelled"));
         broadcastStatsChanged();
-        return { success: true, data: { draftId } };
+        return { success: true, data: draft };
       } catch (error) {
         return {
           success: false,

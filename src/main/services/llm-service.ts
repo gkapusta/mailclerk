@@ -58,7 +58,22 @@ export interface LlmCallRecord {
   error_message: string | null;
 }
 
+type Outcome = "jev" | "fallback" | "correction" | "summaryShown" | "draftEdited" | "draftAccepted";
+export function countOutcome(event: Outcome) {
+  try {
+    _db
+      ?.prepare(
+        "INSERT INTO ai_outcomes(day,event,count) VALUES(date('now'),?,1) ON CONFLICT(day,event) DO UPDATE SET count=count+1",
+      )
+      .run(event);
+  } catch {
+    /* Local counters must never stop mail delivery or classification. */
+  }
+}
 export interface UsageStats {
+  outcomes?: Record<string, number>;
+  medianJevMs?: number;
+
   today: { totalCostCents: number; totalCalls: number };
   thisWeek: { totalCostCents: number; totalCalls: number };
   thisMonth: { totalCostCents: number; totalCalls: number };
@@ -146,6 +161,8 @@ export function setAnthropicServiceDb(db: DatabaseInstance): void {
   _db = db;
   // Ensure llm_calls table exists
   db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_outcomes(day TEXT NOT NULL,event TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(day,event));
+    DELETE FROM ai_outcomes WHERE day < date('now','-30 days');
     CREATE TABLE IF NOT EXISTS llm_calls (
       id TEXT PRIMARY KEY,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -498,7 +515,41 @@ export function getUsageStats(): UsageStats {
     )
     .all() as Array<{ caller: string; costCents: number; calls: number }>;
 
+  const counts = _db
+    .prepare(
+      "SELECT event,sum(count) as n FROM ai_outcomes WHERE day>=date('now','-29 days') GROUP BY event",
+    )
+    .all() as { event: string; n: number }[];
+  // Count each message once, even if a correction was later reversed.
+  const quality = _db
+    .prepare(
+      `
+    WITH decisions AS (
+      SELECT coalesce(json_extract(classification,'$.originalReplySource'),json_extract(classification,'$.replySource')) source,
+        coalesce(json_extract(classification,'$.originalReplyDecision'),needs_reply) prediction, needs_reply actual
+      FROM analyses WHERE analyzed_at >= ? AND json_valid(classification)
+    )
+    SELECT source, count(*) total, sum(prediction != actual) corrected, sum(prediction=0 AND actual=1) missed
+    FROM decisions WHERE source IN ('jev','llm') GROUP BY source
+  `,
+    )
+    .all(Date.now() - 30 * 86400000) as {
+    source: string;
+    total: number;
+    corrected: number;
+    missed: number;
+  }[];
+  for (const row of quality)
+    for (const field of ["total", "corrected", "missed"] as const)
+      counts.push({ event: row.source + field, n: row[field] });
+  const median = _db
+    .prepare(
+      `WITH times AS (SELECT duration_ms,ROW_NUMBER() OVER(ORDER BY duration_ms) i, COUNT(*) OVER() n FROM llm_calls WHERE caller='email-analyzer-jev' AND success=1 AND created_at>=datetime('now','-30 days')) SELECT AVG(duration_ms) AS ms FROM times WHERE i IN ((n+1)/2,(n+2)/2)`,
+    )
+    .get() as { ms: number | null };
   return {
+    medianJevMs: median.ms ?? undefined,
+    outcomes: Object.fromEntries(counts.map((c) => [c.event, c.n])),
     today: { totalCostCents: today.cost, totalCalls: today.calls },
     thisWeek: { totalCostCents: thisWeek.cost, totalCalls: thisWeek.calls },
     thisMonth: { totalCostCents: thisMonth.cost, totalCalls: thisMonth.calls },
