@@ -25,7 +25,7 @@ import type {
 } from "../../shared/types";
 import type { RestoredDraft } from "../store";
 import { THREAD_NAV_EVENT } from "../hooks/useKeyboardShortcuts";
-import { draftBodyToHtml } from "../../shared/draft-utils";
+import { restoreInlineDraft } from "../utils/restore-draft";
 import { computeReplyRecipients } from "../../shared/reply-recipients";
 import { AnalysisPrioritySection } from "./AnalysisPrioritySection";
 import { detectUnsubscribeUrl, unsubscribeFromThread } from "../utils/unsubscribe";
@@ -738,16 +738,8 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
     // Don't re-open if the editor is already active for this thread
     if (inlineReplyInfo || composeState?.isOpen) return;
     autoOpenedThreadRef.current = draftEmail.threadId ?? null;
-    const bodyHtml = draftEmail.draft.rich?.bodyHtml ?? draftBodyToHtml(draftEmail.draft.body);
-    // Restore the compose mode that was active when the draft was saved
-    const mode = draftEmail.draft.composeMode ?? "reply-all";
-    openCompose(mode, draftEmail.id, {
-      ...draftEmail.draft.rich,
-      bodyHtml,
-      bodyText: draftEmail.draft.body,
-      to: draftEmail.draft.rich?.to ?? draftEmail.draft.to,
-      cc: draftEmail.draft.rich?.cc ?? draftEmail.draft.cc,
-      bcc: draftEmail.draft.rich?.bcc ?? draftEmail.draft.bcc,
+    openCompose(draftEmail.draft.composeMode ?? "reply-all", draftEmail.id, {
+      ...restoreInlineDraft(draftEmail.draft),
       skipAutoFocus: true,
     });
   }, [
@@ -808,7 +800,9 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
   // for proper email threading) are fetched asynchronously and patched in before
   // send time — they don't affect the visible UI.
   const composeRequestIdRef = useRef(0);
-  useEffect(() => {
+  // Apply the incoming draft before clearing the store command can remount
+  // a replacement forward with the previous editor's recipients.
+  useLayoutEffect(() => {
     if (
       isFullView &&
       composeState?.isOpen &&
@@ -870,14 +864,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
           replyEmail?.draft?.body &&
           (mode === "forward") === (replyEmail.draft.composeMode === "forward")
         ) {
-          restored = {
-            bodyHtml: replyEmail.draft.rich?.bodyHtml ?? draftBodyToHtml(replyEmail.draft.body),
-            bodyText: replyEmail.draft.body,
-            to: replyEmail.draft.to,
-            cc: replyEmail.draft.cc,
-            bcc: replyEmail.draft.bcc,
-            ...replyEmail.draft.rich,
-          };
+          restored = restoreInlineDraft(replyEmail.draft);
         }
         // An explicit reply-to-sender must never inherit a reply-all CC list.
         if (restored && !composeState.restoredDraft && mode === "reply") {
@@ -929,6 +916,7 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
         } else {
           // Email not in store (edge case: search result or archived email).
           // Fall back to the IPC call.
+          setInlineReplyInfo(null);
           setIsLoadingReplyInfo(true);
           window.api.compose
             .getReplyInfo(composeState.replyToEmailId, mode, threadAccountId)
@@ -1606,8 +1594,14 @@ function EmailDetailInner({ isFullView = false }: EmailDetailProps) {
               )}
               {/* Inline reply/forward — rendered inside the map right below the email being replied to.
                   When undo-send replaces an optimistic email ID, UndoSendToast atomically updates
-                  inlineReplyToEmailId in the store so this condition keeps matching. */}
+                  inlineReplyToEmailId in the store so this condition keeps matching.
+                  A replacement forward starts its own editor and attachment request. */}
               {inlineReplyToEmailId === email.id &&
+                !(
+                  composeState?.mode === "forward" &&
+                  composeState.restoredDraft &&
+                  composeState.replyToEmailId === email.id
+                ) &&
                 inlineReplyInfo &&
                 threadAccountId &&
                 currentUserEmail &&

@@ -38,6 +38,7 @@ window.addEventListener("beforeunload", (event) => {
 function draftWriter(initial: RestoredDraft | null | undefined, report: (message: string) => void) {
   let id = initial?.localDraftId;
   let updatedAt = initial?.localDraftUpdatedAt;
+  let externalRevision = updatedAt;
   let superseded = false;
   let submitting = false;
   const retire = () => {
@@ -97,27 +98,52 @@ function draftWriter(initial: RestoredDraft | null | undefined, report: (message
   async function remove() {
     if (!id) return;
     const removed = await check<boolean>(window.api.compose.deleteLocalDraft(id, updatedAt));
-    if (removed !== false && !superseded) useAppStore.getState().removeLocalDraft(id);
+    if (!superseded) {
+      const store = useAppStore.getState();
+      if (removed !== false) store.removeLocalDraft(id);
+      else store.setNotice("A newer version was kept in Drafts.");
+    }
     id = undefined;
     updatedAt = undefined;
   }
 
-  async function persist(data: Snapshot) {
+  async function persist(data: Snapshot, closing: boolean) {
+    const startedAt = externalRevision;
     const saved = id
       ? await check<LocalDraft | null>(
           window.api.compose.updateLocalDraft(id, data, submitting ? updatedAt : undefined),
         )
       : null;
-    // A late rejection must not recreate or overwrite a newer draft. If a
-    // reopened editor starts typing after cleanup, give its edits a fresh ID.
-    if (!saved && id && submitting) return null;
+    // Jev may have updated this draft during attachment I/O. The editor
+    // has already adopted that revision and will checkpoint the merged fields.
+    if (superseded || startedAt !== externalRevision) return null;
+    // If a rejected send conflicts with another revision, keep both on close.
+    const conflict = !saved && id && submitting;
+    if (conflict && !closing) return null;
     const draft = saved ?? (await check<LocalDraft>(window.api.compose.saveLocalDraft(data)));
+    if (conflict)
+      useAppStore
+        .getState()
+        .setNotice("Draft changed elsewhere. Your edits were saved separately.");
     id = draft.id;
     updatedAt = draft.updatedAt;
     return draft;
   }
 
   return {
+    acceptRevision(draft: LocalDraft) {
+      if (
+        id !== draft.id ||
+        superseded ||
+        (updatedAt !== undefined && draft.updatedAt <= updatedAt)
+      )
+        return;
+      updatedAt = draft.updatedAt;
+      externalRevision = draft.updatedAt;
+    },
+    get externalRevision() {
+      return externalRevision;
+    },
     beginDelivery() {
       submitting = true;
       const key = id;
@@ -133,7 +159,7 @@ function draftWriter(initial: RestoredDraft | null | undefined, report: (message
     },
     save(data: Snapshot, closing: boolean, commit?: Commit) {
       enqueue(async () => {
-        const saved = await persist(data);
+        const saved = await persist(data, closing);
         if (!closing || !saved || superseded) return;
         const store = useAppStore.getState();
         if (commit) {
@@ -260,12 +286,16 @@ export function useDraftSession(
     if (finished.current || delivering.current) return;
     delivering.current = true;
     const submitted = last.current;
+    const submittedRevision = writer.externalRevision;
     const endDelivery = writer.beginDelivery();
     try {
       // Both form actions return a falsy value on rejection or failed validation.
       const accepted = await submit();
       if (accepted && !finished.current) {
-        if (submitted && last.current && !sameContent(submitted, last.current)) {
+        if (
+          submittedRevision !== writer.externalRevision ||
+          (submitted && last.current && !sameContent(submitted, last.current))
+        ) {
           if (!mounted.current) close.current();
           useAppStore
             .getState()
@@ -286,5 +316,5 @@ export function useDraftSession(
       endDelivery(finished.current);
     }
   }
-  return { status, finish, deliver };
+  return { status, finish, deliver, acceptRevision: writer.acceptRevision };
 }

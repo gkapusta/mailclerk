@@ -1,7 +1,9 @@
-import type { DraftContent } from "../shared/types";
+import type { DashboardEmail, DraftContent } from "../shared/types";
 import type { SendMessageOptions, SendMessageResult, IpcResponse } from "../shared/types";
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+type AgentDraftSaved = { emailId: string; draft: NonNullable<DashboardEmail["draft"]> };
 
 // Expose a limited API to the renderer
 const api = {
@@ -850,37 +852,9 @@ const api = {
         callback(data),
       );
     },
-    onDraftSaved: (
-      callback: (data: {
-        emailId: string;
-        draft: {
-          body: string;
-          status: string;
-          createdAt: number;
-          composeMode?: string;
-          to?: string[];
-          cc?: string[];
-          bcc?: string[];
-        };
-      }) => void,
-    ): void => {
-      ipcRenderer.on(
-        "agent:draft-saved",
-        (
-          _: Electron.IpcRendererEvent,
-          data: {
-            emailId: string;
-            draft: {
-              body: string;
-              status: string;
-              createdAt: number;
-              composeMode?: string;
-              to?: string[];
-              cc?: string[];
-              bcc?: string[];
-            };
-          },
-        ) => callback(data),
+    onDraftSaved: (callback: (data: AgentDraftSaved) => void): void => {
+      ipcRenderer.on("agent:draft-saved", (_: Electron.IpcRendererEvent, data: AgentDraftSaved) =>
+        callback(data),
       );
     },
     onLocalDraftSaved: (callback: (data: { draft: Record<string, unknown> }) => void): void => {

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useAppStore } from "../store";
 import DOMPurify from "dompurify";
 import { extractFirstName } from "../utils/address-parsing";
@@ -1059,12 +1059,14 @@ export function NewEmailCompose({
     localDraftId ? s.localDrafts.find((d) => d.id === localDraftId) : undefined,
   );
   const storeDraftUpdatedAt = storeDraft?.updatedAt;
-  const [lastAgentUpdateAt, setLastAgentUpdateAt] = useState(storeDraftUpdatedAt);
+  const lastAgentUpdateAt = useRef(initialDraft?.localDraftUpdatedAt);
   // Derive content: use agent-updated content when available, otherwise initial
   const editorContent = storeDraft?.bodyHtml ?? initialDraft?.bodyHtml ?? "";
-  useEffect(() => {
-    if (!storeDraft || storeDraftUpdatedAt === lastAgentUpdateAt) return;
-    setLastAgentUpdateAt(storeDraftUpdatedAt);
+  useLayoutEffect(() => {
+    if (!storeDraft || storeDraftUpdatedAt === lastAgentUpdateAt.current) return;
+    lastAgentUpdateAt.current = storeDraft.updatedAt;
+    // The fields and the revision used by Send/Discard must change together.
+    session.acceptRevision(storeDraft);
     if (storeDraft.bodyHtml) {
       // setContent causes ProseMirror to lose focus — restore it so Escape still works
       setTimeout(() => {

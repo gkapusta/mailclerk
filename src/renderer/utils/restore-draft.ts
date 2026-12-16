@@ -1,5 +1,18 @@
-import type { LocalDraft } from "../../shared/types";
+import { draftBodyToHtml } from "../../shared/draft-utils";
+import type { DashboardEmail, LocalDraft } from "../../shared/types";
 import type { RestoredDraft } from "../store";
+
+export function restoreInlineDraft(draft: NonNullable<DashboardEmail["draft"]>): RestoredDraft {
+  return {
+    ...draft.rich,
+    bodyHtml: draft.rich?.bodyHtml ?? draftBodyToHtml(draft.body),
+    bodyText: draft.body,
+    to: draft.rich?.to ?? draft.to,
+    cc: draft.rich?.cc ?? draft.cc,
+    bcc: draft.rich?.bcc ?? draft.bcc,
+  };
+}
+
 export function restoreLocalDraft(draft: LocalDraft): RestoredDraft {
   const {
     accountId,

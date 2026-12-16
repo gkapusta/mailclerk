@@ -1,3 +1,4 @@
+import { restoreInlineDraft } from "./utils/restore-draft";
 import { useDismiss } from "./hooks/useDismiss";
 import { ClassificationExplanation } from "./components/AnalysisPrioritySection";
 import { Briefing } from "./components/Briefing";
@@ -1060,31 +1061,32 @@ export default function App() {
     // Listen for drafts saved by the agent — update the email in our list.
     // The auto-open effect in EmailDetail handles opening the editor when a draft appears.
     window.api.agent.onDraftSaved(
-      (data: {
-        emailId: string;
-        draft: {
-          body: string;
-          status: string;
-          createdAt: number;
-          composeMode?: string;
-          to?: string[];
-          cc?: string[];
-          bcc?: string[];
-        };
-      }) => {
+      ({ emailId, draft }: { emailId: string; draft: NonNullable<DashboardEmail["draft"]> }) => {
         const store = useAppStore.getState();
-        // Preserve existing draft fields (e.g. agentTaskId) by merging with existing draft
-        const existingDraft = store.emails.find((e) => e.id === data.emailId)?.draft;
-        store.updateEmail(data.emailId, {
+        // A generated forward is a complete new draft. Never inherit files or
+        // recipients from the draft it replaced.
+        if (draft.composeMode === "forward") {
+          if (
+            store.viewMode === "full" &&
+            store.isInlineReplyOpen &&
+            store.inlineReplyToEmailId === emailId
+          ) {
+            store.openCompose("forward", emailId, restoreInlineDraft(draft));
+          }
+          store.updateEmail(emailId, { draft });
+          return;
+        }
+        const existing = store.emails.find((e) => e.id === emailId)?.draft;
+        store.updateEmail(emailId, {
           draft: {
-            ...existingDraft,
-            body: data.draft.body,
-            status: data.draft.status as "pending" | "created" | "edited",
-            createdAt: data.draft.createdAt,
-            composeMode: data.draft.composeMode as "forward" | "reply" | "reply-all" | undefined,
-            to: data.draft.to?.length ? data.draft.to : undefined,
-            cc: data.draft.cc?.length ? data.draft.cc : undefined,
-            bcc: data.draft.bcc?.length ? data.draft.bcc : undefined,
+            ...existing,
+            body: draft.body,
+            status: draft.status,
+            createdAt: draft.createdAt,
+            composeMode: draft.composeMode,
+            to: draft.to?.length ? draft.to : undefined,
+            cc: draft.cc?.length ? draft.cc : undefined,
+            bcc: draft.bcc?.length ? draft.bcc : undefined,
           },
         });
       },

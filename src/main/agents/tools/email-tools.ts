@@ -80,7 +80,7 @@ const updateDraft: ToolDefinition<{
     if (input.to !== undefined) updated.to = input.to;
     if (input.cc !== undefined) updated.cc = input.cc;
     if (input.bcc !== undefined) updated.bcc = input.bcc;
-    updated.updatedAt = Date.now();
+    updated.updatedAt = Math.max(Date.now(), Number(existing.updatedAt) + 1);
 
     await ctx.db("saveLocalDraft", updated);
 

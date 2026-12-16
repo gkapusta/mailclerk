@@ -733,22 +733,10 @@ export class AgentCoordinator {
     // notify the renderer so the inline draft appears on the email
     if (method === "generateForward" && result && typeof result === "object" && "body" in result) {
       const emailId = args[0] as string;
-      const forwardTo = (args.length >= 4 ? args[3] : undefined) as string[] | undefined;
-      const forwardCc = (args.length >= 5 ? args[4] : undefined) as string[] | undefined;
-      const forwardBcc = (args.length >= 6 ? args[5] : undefined) as string[] | undefined;
-      const genResult = result as { body: string };
-      this.sendToRenderer("agent:draft-saved", {
-        emailId,
-        draft: {
-          body: genResult.body,
-          status: "pending",
-          composeMode: "forward",
-          createdAt: Date.now(),
-          ...(forwardTo?.length ? { to: forwardTo } : {}),
-          ...(forwardCc?.length ? { cc: forwardCc } : {}),
-          ...(forwardBcc?.length ? { bcc: forwardBcc } : {}),
-        },
-      });
+      const draft = db.getEmail(emailId)?.draft;
+      if (draft?.composeMode === "forward") {
+        this.sendToRenderer("agent:draft-saved", { emailId, draft });
+      }
     }
   }
 

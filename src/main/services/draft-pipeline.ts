@@ -14,6 +14,7 @@ import { buildMemoryContext } from "./memory-context";
 import { EmailAnalyzer } from "./email-analyzer";
 import { DraftGenerator } from "./draft-generator";
 
+import { draftBodyToHtml } from "../../shared/draft-utils";
 import { DEFAULT_STYLE_PROMPT } from "../../shared/types";
 import { replyTargets } from "../../shared/reply-recipients";
 import type {
@@ -233,7 +234,7 @@ export async function generateForwardForEmail(
   const primaryRecipient = to && to.length > 0 ? to[0] : "";
   const recipientEmail = extractEmail(primaryRecipient);
 
-  const { emailForDraft, config, generator } = await buildDraftPipeline(
+  const { email, emailAccountId, emailForDraft, config, generator } = await buildDraftPipeline(
     emailId,
     accountId,
     recipientEmail,
@@ -246,7 +247,15 @@ export async function generateForwardForEmail(
 
   // Save only the intro text as a draft on the existing email, just like replies.
   // The forwarded message attribution + quoted body are appended at send time.
-  saveDraftAndSync(emailId, result.body, "pending", cc, bcc, "forward", to);
+  // Record the source before the editor opens. A fresh Jev forward needs the
+  // original files even if the app restarts before they can be fetched.
+  const rich = email.attachments?.length
+    ? {
+        bodyHtml: draftBodyToHtml(result.body),
+        pendingForward: { emailId, accountId: emailAccountId, count: email.attachments.length },
+      }
+    : undefined;
+  saveDraftAndSync(emailId, result.body, "pending", cc ?? [], bcc ?? [], "forward", to ?? [], rich);
 
   return result;
 }
