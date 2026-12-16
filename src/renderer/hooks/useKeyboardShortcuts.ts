@@ -136,7 +136,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         setSelectedThreadId,
         openCompose,
         openSearch,
-        closeSearch,
         setShowSettings,
 
         updateEmail,
@@ -194,26 +193,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         // switching view mode) when a synthetic event from an iframe hits window.
         if (state.isFindBarOpen) return;
 
-        // Overlays take priority — always dismissable regardless of compose mode.
-        // Without this, compose mode's early return blocks the agent/command palette
-        // from closing when compose is also open (e.g. Cmd+J on an open draft).
-        if (state.isAgentPaletteOpen) {
-          e.preventDefault();
-          state.setAgentPaletteOpen(false);
-          // Restore focus to compose editor so next Escape properly closes compose
-          if (state.composeState?.isOpen) {
-            setTimeout(() => document.querySelector<HTMLElement>(".ProseMirror")?.focus(), 0);
-          }
-          return;
-        }
-        if (state.isCommandPaletteOpen) {
-          e.preventDefault();
-          state.closeCommandPalette();
-          if (state.composeState?.isOpen) {
-            setTimeout(() => document.querySelector<HTMLElement>(".ProseMirror")?.focus(), 0);
-          }
-          return;
-        }
         if (mode === "compose") {
           // New compose: always let the compose component handle Esc (it saves the draft)
           // Reply/forward compose (InlineReply): only defer when input is focused
@@ -223,11 +202,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           if (isNewCompose || isInputFocused()) {
             return;
           }
-        }
-        if (mode === "search") {
-          e.preventDefault();
-          closeSearch();
-          return;
         }
         // Clear multi-select before other escape actions
         if (state.selectedThreadIds.size > 0) {
@@ -243,6 +217,9 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
           e.preventDefault();
           useAppStore.setState({
             viewMode: "split",
+            isInlineReplyOpen: false,
+            inlineReplyToEmailId: null,
+            composeState: null,
             focusedThreadEmailId: null,
           });
           return;
@@ -773,14 +750,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions = {}) 
         }
 
         // Reply all is explicit in both profiles.
-        case replyCommands.all.key:
-        case "A": {
-          if (e.key === "a" && !e.shiftKey) {
-            const replyAllTarget = (viewMode === "full" && focusedThreadEmailId) || selectedEmailId;
-            if (replyAllTarget) {
-              e.preventDefault();
-              openCompose("reply-all", replyAllTarget);
-            }
+        case replyCommands.all.key: {
+          const target = (viewMode === "full" && focusedThreadEmailId) || selectedEmailId;
+          if (target) {
+            e.preventDefault();
+            openCompose("reply-all", target);
           }
           break;
         }
@@ -1034,7 +1008,7 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: "j / ↓", description: "Move down" },
       { key: "k / ↑", description: "Move up" },
       { key: isGmail ? "o / Enter" : "Enter", description: "Open conversation" },
-      { key: sidebarCommand.key, description: sidebarCommand.label },
+      { key: "⇧B", description: sidebarCommand.label },
       { key: "Escape", description: "Back / Deselect" },
       ...(isGmail
         ? [
@@ -1048,7 +1022,7 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: "g b", description: "Open daily briefing" },
       { key: "g d", description: "Go to drafts" },
       { key: "g t", description: "Go to sent" },
-      { key: "g s", description: "Go to snoozed (starred in Gmail)" },
+      { key: "g s", description: isGmail ? "Go to starred" : "Go to snoozed" },
       { key: isGmail ? "` / ~" : "Tab / ⇧Tab", description: "Next / previous section" },
     ],
     actions: [
@@ -1056,32 +1030,33 @@ export function getKeyboardShortcuts(bindings: "superhuman" | "gmail") {
       { key: "#", description: "Delete" },
       { key: "u", description: "Mark unread" },
       { key: "⌘U", description: "Unsubscribe" },
-      ...(isGmail ? [{ key: "Shift+I", description: "Mark as read" }] : []),
+      ...(isGmail ? [{ key: "⇧I", description: "Mark as read" }] : []),
       { key: "s", description: "Star / unstar" },
       { key: "h", description: "Snooze" },
       { key: "z", description: "Undo last action" },
-      ...(isGmail ? [{ key: "Shift+N", description: "Refresh" }] : []),
+      ...(isGmail ? [{ key: "⇧N", description: "Refresh" }] : []),
       { key: "x", description: "Select / deselect thread" },
-      { key: "Shift+J/K", description: "Extend selection down/up" },
-      { key: "Cmd+A", description: "Select all threads" },
+      { key: "⇧J/K", description: "Extend selection down/up" },
+      { key: "⌘A", description: "Select all threads" },
     ],
     compose: [
       { key: "c", description: "Compose new email" },
       { key: replyCommands.all.key, description: replyCommands.all.label },
       { key: replyCommands.single.key, description: replyCommands.single.label },
       { key: "f", description: "Forward" },
+      { key: "⌘Enter", description: "Send" },
       { key: "⌘⇧Enter", description: "Send and archive" },
       { key: "⌘L", description: "Refine draft" },
     ],
     search: [
       { key: "/", description: "Open search" },
-      { key: "Cmd+F", description: "Find in page" },
-      { key: "Cmd+K", description: "Command palette" },
-      { key: "Cmd+J", description: "Agent action palette" },
+      { key: "⌘F", description: "Find in page" },
+      { key: "⌘K", description: "Command palette" },
+      { key: "⌘J", description: "Agent action palette" },
     ],
     other: [
       { key: "b", description: "Switch sidebar tab" },
-      { key: "Cmd+,", description: "Settings" },
+      { key: "⌘,", description: "Settings" },
       { key: "?", description: "Show shortcuts" },
     ],
   };

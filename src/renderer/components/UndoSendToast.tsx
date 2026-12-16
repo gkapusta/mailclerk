@@ -1,3 +1,4 @@
+import { restoreLocalDraft } from "../utils/restore-draft";
 import { modalOpen } from "../commands";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useAppStore, type UndoSendItem } from "../store";
@@ -15,10 +16,6 @@ function UndoSendToastItem({ item }: { item: UndoSendItem }) {
   const handleUndo = useCallback(async () => {
     if (pending.current) return;
     const state = useAppStore.getState();
-    if (state.composeState?.isOpen && !state.composeState.restoredDraft?.skipAutoFocus) {
-      state.setNotice("Close the current draft before undoing a send.");
-      return;
-    }
     pending.current = true;
     try {
       const result = await window.api.outbox.undo(item.id);
@@ -26,41 +23,20 @@ function UndoSendToastItem({ item }: { item: UndoSendItem }) {
         state.setNotice("Could not undo. Check Outbox or Sent.");
         return;
       }
-      const ctx = item.composeContext;
-      if (ctx) {
-        const store = useAppStore.getState();
-        if (store.isInlineReplyOpen) store.setInlineReplyOpen(false);
-        reconcileDelivery(item.id);
-        if (store.currentAccountId && store.currentAccountId !== item.sendOptions.accountId)
-          store.setCurrentAccountId(item.sendOptions.accountId);
-        if (ctx.threadId) {
-          store.setSelectedThreadId(ctx.threadId);
-        }
-        if (ctx.replyToEmailId) {
-          store.setSelectedEmailId(ctx.replyToEmailId);
-        }
-        store.setViewMode("full");
-        const missingTarget =
-          ctx.mode !== "new" &&
-          !useAppStore.getState().emails.some((e) => e.id === ctx.replyToEmailId);
-        store.openCompose(
-          missingTarget ? "new" : ctx.mode,
-          missingTarget ? undefined : ctx.replyToEmailId,
-          {
-            delivery: {
-              ...item.sendOptions,
-              attachments: result.data.attachments,
-              prepared: missingTarget,
-            },
-            bodyHtml: missingTarget ? (item.sendOptions.bodyHtml ?? ctx.bodyHtml) : ctx.bodyHtml,
-            bodyText: ctx.bodyText,
-            to: ctx.to,
-            cc: ctx.cc,
-            bcc: ctx.bcc,
-            subject: ctx.subject,
-          },
-        );
+      reconcileDelivery(item.id);
+      const store = useAppStore.getState();
+      store.addLocalDraft(result.data);
+      // A cancellation must work even when the user has started a different draft.
+      if (
+        store.composeState?.isOpen ||
+        (store.isInlineReplyOpen && document.activeElement?.closest(".ProseMirror"))
+      ) {
+        store.setNotice("Send cancelled. Recovered message saved in Drafts.");
+        return;
       }
+      if (store.currentAccountId && store.currentAccountId !== result.data.accountId)
+        store.setCurrentAccountId(result.data.accountId);
+      store.openCompose("new", undefined, restoreLocalDraft(result.data));
     } catch {
       state.setNotice("Could not undo. Check Outbox.");
     } finally {

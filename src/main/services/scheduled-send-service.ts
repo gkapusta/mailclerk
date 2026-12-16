@@ -11,7 +11,7 @@ const log = createLogger("scheduled-send");
 class ScheduledSendService extends EventEmitter {
   constructor() {
     super();
-    for (const event of ["sent", "failed"])
+    for (const event of ["sent", "failed", "cancelled"])
       outboxService.on(event, (data: unknown, item: OutboxItem) => {
         if (item?.delivery?.scheduledId) {
           this.emit(event, data);

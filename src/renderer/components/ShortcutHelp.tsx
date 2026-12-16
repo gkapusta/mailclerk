@@ -19,9 +19,9 @@ function ShortcutSection({
       <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{title}</h3>
       <div className="space-y-1">
         {shortcuts.map(({ key, description }) => (
-          <div key={key} className="flex items-center justify-between text-sm">
+          <div key={key} className="flex items-center gap-2 justify-between text-[13px]">
             <span className="text-gray-600 dark:text-gray-400">{description}</span>
-            <kbd className="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded text-xs font-mono text-gray-700 dark:text-gray-300">
+            <kbd className="whitespace-nowrap shrink-0 px-2 py-0.5 bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded text-xs font-mono text-gray-700 dark:text-gray-300">
               {key}
             </kbd>
           </div>
@@ -63,12 +63,16 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
   return (
     <dialog
       ref={dialog}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard shortcuts"
-      className="m-auto bg-transparent p-0 rounded-lg backdrop:bg-black/50 w-full max-w-lg"
+      className="m-auto bg-transparent p-0 rounded-lg backdrop:bg-black/50 w-[54rem] max-h-[90vh] overflow-hidden"
     >
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl dark:shadow-black/40 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
+      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl dark:shadow-black/40 w-full max-h-[90vh] overflow-y-auto p-5">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
             Keyboard Shortcuts
@@ -93,18 +97,22 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-6">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-7">
           <ShortcutSection title="Navigation" shortcuts={shortcuts.navigation} />
-          <ShortcutSection title="Actions" shortcuts={shortcuts.actions} />
-          <ShortcutSection title="Compose" shortcuts={shortcuts.compose} />
-          <ShortcutSection title="Search" shortcuts={shortcuts.search} />
-          <ShortcutSection title="Other" shortcuts={shortcuts.other} />
+          <div className="space-y-5">
+            <ShortcutSection title="Actions" shortcuts={shortcuts.actions} />
+            <ShortcutSection title="Other" shortcuts={shortcuts.other} />
+          </div>
+          <div className="space-y-5">
+            <ShortcutSection title="Compose" shortcuts={shortcuts.compose} />
+            <ShortcutSection title="Search" shortcuts={shortcuts.search} />
+          </div>
         </div>
 
         <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
           <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
             Press{" "}
-            <kbd className="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded text-xs font-mono">
+            <kbd className="whitespace-nowrap shrink-0 px-1.5 py-0.5 bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded text-xs font-mono">
               ?
             </kbd>{" "}
             to toggle this help

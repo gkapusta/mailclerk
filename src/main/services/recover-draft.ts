@@ -19,9 +19,12 @@ export function recoverDraft(row: OutboxItem | ScheduledMessageRow, release: () 
     threadId: row.threadId,
     inReplyTo: row.inReplyTo,
     references: row.references,
-    isReply: row.type === "reply",
+    isReply: row.type === "reply" && !row.delivery?.isForward,
     isForward: !!row.delivery?.isForward,
     prepared: true,
+    archiveThreadId: row.delivery?.archiveThreadId,
+    remindAt: row.delivery?.remindAt,
+    recipientNames: row.delivery?.recipientNames,
     createdAt: now,
     updatedAt: now,
   };

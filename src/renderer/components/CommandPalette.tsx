@@ -1,3 +1,4 @@
+import { useDismiss } from "../hooks/useDismiss";
 import { actOnThread } from "../utils/thread-actions";
 import { toggleReply, setSenderRoute } from "../utils/triage";
 import { replyCommands } from "../commands";
@@ -102,6 +103,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
+  useDismiss(isOpen, onClose);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -151,22 +153,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               id: "why",
               category: "Triage",
               label: "Why this classification?",
-              execute: () => {
-                const analysis = target.analysis;
-                if (!analysis) return;
-                const origin = analysis.classification?.replySource;
-                useAppStore
-                  .getState()
-                  .setNotice(
-                    (origin === "jev"
-                      ? "Jev · "
-                      : origin === "llm"
-                        ? "Model · "
-                        : origin === "user"
-                          ? "Your correction · "
-                          : "") + analysis.reason,
-                  );
-              },
+              execute: () => useAppStore.setState({ explanationEmailId: target.id }),
             },
             {
               id: "toggle-reply",
@@ -771,11 +758,6 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       switch (e.key) {
-        case "Escape":
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          break;
         case "ArrowDown":
           e.preventDefault();
           setSelectedIndex((i) => Math.min(i + 1, flatList.length - 1));

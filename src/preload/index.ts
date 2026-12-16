@@ -62,6 +62,7 @@ const api = {
 
   // Draft operations (for AI-generated reply drafts)
   drafts: {
+    closeAfterFlush: (saved: boolean) => ipcRenderer.send("drafts:close-after-flush", saved),
     save: (
       emailId: string,
       body: string,

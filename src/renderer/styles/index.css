@@ -246,7 +246,9 @@ nav[aria-label="Mailboxes"]::-webkit-scrollbar { display: none; }
   *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 
-dialog[open] { margin:auto; position:fixed; inset:0; max-width:calc(100vw - 2rem); }
+dialog[open], #briefing[open] { margin: 0; position:fixed; inset:50% auto auto 50%; transform: translate(-50%,-50%); max-width:calc(100vw - 2rem); }
+dialog[open]:focus { outline:none; }
+dialog[open] button:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; }
 [role="dialog"] input:focus, #briefing button:focus-visible {
   outline: 2px solid rgb(59 130 246 / 42%); outline-offset: -2px; border-radius: .375rem;
 }

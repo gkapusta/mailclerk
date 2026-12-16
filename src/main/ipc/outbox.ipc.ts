@@ -117,12 +117,14 @@ export function registerOutboxIpc(): void {
     },
   );
 
-  // Return the accepted bytes in the same turn as cancellation, even if a source file moved.
+  // Recover the exact queued bytes and release the send in one SQLite transaction.
   ipcMain.handle("outbox:undo", (_, id: string) => {
     const row = outboxService.getItem(id);
-    if (!row || row.status !== "pending" || row.errorMessage || !outboxService.remove(id))
-      return { success: false };
-    return { success: true, data: { attachments: row.attachments } };
+    if (!row || row.status !== "pending" || row.errorMessage) return { success: false };
+    const data = recoverDraft(row, () => {
+      if (!outboxService.remove(id)) throw Error("Message changed");
+    });
+    return { success: true, data };
   });
 
   // Remove/cancel a queued message

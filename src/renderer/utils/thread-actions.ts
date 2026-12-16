@@ -15,7 +15,18 @@ export function actOnThread(action: "archive" | "trash" | "advance", threads: Em
       ? threads.filter((t) => t.draft?.body)
       : threads;
   const i = list.findIndex((t) => t.threadId === id);
-  const emails = s.emails.filter((e) => e.threadId === id);
+  const target =
+    list[i]?.latestEmail ??
+    s.emails.find((e) => e.id === s.selectedEmailId) ??
+    s.sentEmails.find((e) => e.id === s.selectedEmailId);
+  if (!target) return;
+  const emails = Array.from(
+    new Map(
+      [...(list[i]?.emails ?? []), ...s.sentEmails, ...s.emails]
+        .filter((e) => e.threadId === id && e.accountId === target.accountId)
+        .map((e) => [e.id, e]),
+    ).values(),
+  );
   const accountId = emails[0]?.accountId;
   if (!accountId || !emails.length) return;
   const next = i < 0 ? undefined : (list[i + 1] ?? list[i - 1]);

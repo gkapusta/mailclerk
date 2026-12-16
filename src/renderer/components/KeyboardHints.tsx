@@ -15,7 +15,6 @@ const DEFAULT_HINTS: Hint[] = [
   { key: "x", label: "select" },
   { key: "c", label: "compose" },
   { key: "/", label: "search" },
-  { key: "b", label: "sidebar" },
   { key: "\u2318K", label: "commands" },
 ];
 
@@ -33,6 +32,8 @@ const FULL_VIEW_HINTS: Hint[] = [
   { key: "Enter", label: "reply all" },
   replyCommands.single,
   { key: "f", label: "forward" },
+  { key: "b", label: "switch tab" },
+  { key: "⇧B", label: "toggle sidebar" },
   { key: "e", label: "archive" },
   { key: "u", label: "unread" },
 ];
@@ -80,7 +81,7 @@ export function KeyboardHints() {
   // Show compose hints when composing
   if (composeState?.isOpen || isInlineReplyOpen) {
     return (
-      <div className="h-8 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center justify-center gap-6 text-xs">
+      <div className="h-8 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center justify-center gap-3 xl:gap-6 text-xs">
         {isInlineReplyOpen && <HintItem hint={{ key: "Enter", label: "focus reply" }} />}
         {COMPOSE_HINTS.map((hint) => (
           <HintItem key={hint.key} hint={hint} />
@@ -100,7 +101,7 @@ export function KeyboardHints() {
           : DEFAULT_HINTS;
 
   return (
-    <div className="h-8 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center justify-center gap-6 text-xs">
+    <div className="h-8 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center justify-center gap-3 xl:gap-6 text-xs">
       {hints.map((hint) => (
         <HintItem key={hint.key} hint={hint} />
       ))}

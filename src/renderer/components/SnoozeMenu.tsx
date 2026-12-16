@@ -575,7 +575,7 @@ export function SnoozeMenu({ emailId, threadId, accountId, onSnooze, onClose }: 
             data-preset
             aria-current={index === preset}
             onClick={() => handleSnooze(option.getTime())}
-            className="w-full px-3 py-2 text-left aria-current:bg-blue-50 dark:aria-current:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-between"
+            className="w-full px-3 py-2 text-left aria-[current=true]:bg-blue-50 dark:aria-[current=true]:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-between"
           >
             <span className="text-sm text-gray-900 dark:text-gray-100">{option.label}</span>
             {option.sublabel && <span className="text-xs text-gray-400">{option.sublabel}</span>}

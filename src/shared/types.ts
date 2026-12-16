@@ -141,6 +141,7 @@ export const DEFAULT_LABELS: LabelDefinition[] = [
 export const ClassificationSchema = z.object({
   originalReplySource: z.enum(["jev", "llm"]).optional(),
   originalReplyDecision: z.boolean().optional(),
+  jevReplyProbability: z.number().min(0).max(1).optional(),
   replySource: z.enum(["jev", "llm", "user"]).optional(),
   expectsReply: z.boolean().optional(),
   shouldDraft: z.boolean().optional(),
@@ -778,7 +779,11 @@ export type SendMessageResult = {
   queued?: boolean;
 };
 
+export type PendingRecipients = Partial<Record<"to" | "cc" | "bcc", string>>;
 export type DraftContent = {
+  recipientNames?: Record<string, string>;
+  remindAt?: number;
+  pendingRecipients?: PendingRecipients;
   bodyHtml: string;
   attachments?: ComposeAttachment[];
   from?: string;
@@ -805,6 +810,13 @@ export const LocalDraftSchema = z.object({
     .optional(),
   references: z.string().optional(),
   prepared: z.boolean().optional(),
+  pendingRecipients: z
+    .object({ to: z.string().optional(), cc: z.string().optional(), bcc: z.string().optional() })
+    .optional(),
+  remindAt: z.number().optional(),
+  archiveThreadId: z.string().optional(),
+  quotedBody: z.string().optional(),
+  recipientNames: z.record(z.string(), z.string()).optional(),
   gmailDraftId: z.string().optional(),
   threadId: z.string().optional(),
   inReplyTo: z.string().optional(),

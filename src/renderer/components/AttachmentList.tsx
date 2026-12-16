@@ -17,12 +17,12 @@ declare global {
           accountId: string,
         ) => Promise<IpcResponse<{ data: string }>>;
         pickFiles: () => Promise<
-          IpcResponse<Array<{ filename: string; path: string; mimeType: string; size: number }>>
+          IpcResponse<Array<{ filename: string; content: string; mimeType: string; size: number }>>
         >;
         describeDroppedFiles: (
           files: File[],
         ) => Promise<
-          IpcResponse<Array<{ filename: string; path: string; mimeType: string; size: number }>>
+          IpcResponse<Array<{ filename: string; content: string; mimeType: string; size: number }>>
         >;
         getForForward: (
           emailId: string,

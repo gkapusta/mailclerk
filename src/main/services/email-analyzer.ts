@@ -219,6 +219,7 @@ export class EmailAnalyzer {
       classification: {
         ...classification,
         route,
+        jevReplyProbability: decision?.p,
         replySource: decided ? "jev" : "llm",
         expectsReply: answers?.expectsReply ?? llm?.expects_reply,
         shouldDraft:

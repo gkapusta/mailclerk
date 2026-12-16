@@ -606,7 +606,23 @@ const walCheckpointInterval = setInterval(() => {
 // Flush WAL and close DB before the process exits to prevent data loss.
 // Without this, infrequent writes (e.g. memories) can be stranded in the
 // WAL file and lost if the file is corrupted or removed during an update.
+// A renderer with a pending SQLite write can defer closing until it finishes.
+// Keep the database available through beforeunload, including on macOS Cmd-Q.
+let quitting = false;
 app.on("before-quit", () => {
+  quitting = true;
+});
+ipcMain.on("drafts:close-after-flush", (event, saved: boolean) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || event.senderFrame !== event.sender.mainFrame) return;
+  if (!saved) {
+    quitting = false;
+    return;
+  }
+  if (quitting) app.quit();
+  else win.close();
+});
+app.on("will-quit", () => {
   // Stop all interval-based services before closing the DB —
   // otherwise their timers fire after the DB is gone and crash.
   clearInterval(walCheckpointInterval);

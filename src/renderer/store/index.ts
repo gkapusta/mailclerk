@@ -49,9 +49,12 @@ export type SettingsTab =
 
 // Draft content for undo-send restoration or local draft editing
 export type RestoredDraft = {
+  pendingRecipients?: LocalDraft["pendingRecipients"];
+  recipientNames?: Record<string, string>;
+  remindAt?: number;
   attachments?: ComposeAttachment[];
   from?: string;
-  delivery?: UndoSendItem["sendOptions"] & { prepared?: boolean };
+  delivery?: UndoSendItem["sendOptions"] & { prepared?: boolean; quotedBody?: string };
   bodyHtml: string;
   bodyText: string;
   to?: string[];
@@ -150,19 +153,6 @@ export type UndoSendItem = {
   scheduledAt: number; // Timestamp when added
   delayMs: number; // Delay before actual send
   archiveThreadId?: string; // If set, archive this thread after the actual send completes
-  // Context for reopening the compose UI on undo
-  composeContext?: {
-    mode: ComposeMode;
-    replyToEmailId?: string;
-    threadId?: string;
-    bodyHtml: string;
-    bodyText: string;
-    to: string[];
-    cc?: string[];
-    bcc?: string[];
-    subject?: string;
-    optimisticEmailId?: string; // Remove this phantom email from the store on undo
-  };
 };
 
 // Undo archive/delete queue item
@@ -213,6 +203,7 @@ export interface AppState {
 
   // Inline reply state — tracks whether an inline reply form is active,
   // so the global keyboard handler can close it on Escape before navigating away.
+  explanationEmailId: string | null;
   isInlineReplyOpen: boolean;
   // Which email the inline reply is targeting. Promoted to the store (from local
   // state) so UndoSendToast can atomically update it when replacing optimistic
@@ -230,6 +221,7 @@ export interface AppState {
   remoteSearchResults: DashboardEmail[];
   remoteSearchStatus: "idle" | "searching" | "complete" | "error";
   remoteSearchError: string | null;
+  failedSearchPages: Record<string, string | undefined>;
   remoteSearchNextPageToken: Record<string, string> | null;
   remoteSearchLoadingMore: boolean;
 
@@ -550,6 +542,7 @@ function clearedSearchState(
   | "remoteSearchResults"
   | "remoteSearchStatus"
   | "remoteSearchError"
+  | "failedSearchPages"
   | "remoteSearchNextPageToken"
   | "remoteSearchLoadingMore"
 > {
@@ -562,6 +555,7 @@ function clearedSearchState(
     remoteSearchStatus: "idle",
     remoteSearchError: null,
     remoteSearchNextPageToken: null,
+    failedSearchPages: {},
     remoteSearchLoadingMore: false,
   };
 }
@@ -601,6 +595,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   composeState: null,
 
   // Inline reply state
+  explanationEmailId: null,
   isInlineReplyOpen: false,
   inlineReplyToEmailId: null,
 
@@ -619,6 +614,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   remoteSearchStatus: "idle",
   remoteSearchError: null,
   remoteSearchNextPageToken: null,
+  failedSearchPages: {},
   remoteSearchLoadingMore: false,
 
   // View mode state - split mode shows sidebar by default
@@ -733,6 +729,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       if (
         state.viewMode === "full" &&
+        state.composeState?.mode !== "new" &&
         state.selectedEmailId &&
         state.emails.some((e) => e.id === state.selectedEmailId) &&
         !patched.some((e) => e.id === state.selectedEmailId)
@@ -769,6 +766,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       if (
         state.viewMode === "full" &&
+        state.composeState?.mode !== "new" &&
         state.selectedEmailId &&
         state.emails.some((e) => e.id === state.selectedEmailId) &&
         !patched.some((e) => e.id === state.selectedEmailId)
@@ -836,6 +834,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // removeEmails callers (e.g. UndoSendToast undo) may not.
       if (
         state.viewMode === "full" &&
+        state.composeState?.mode !== "new" &&
         state.selectedEmailId &&
         idsToRemove.has(state.selectedEmailId)
       ) {
@@ -858,7 +857,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
   setSelectedEmailId: (id) => set({ selectedEmailId: id }),
-  setSelectedThreadId: (id) => set({ selectedThreadId: id }),
+  setSelectedThreadId: (id) =>
+    set({
+      selectedThreadId: id,
+      ...(get().composeState?.mode === "new" ? { composeState: null } : {}),
+    }),
   setFocusedThreadEmailId: (id) => set({ focusedThreadEmailId: id }),
   toggleThreadExpanded: (threadId) =>
     set((state) => {
@@ -1053,6 +1056,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? clearedSearchState(get().activeSearchRequestId)
         : {}),
       currentAccountId: accountId,
+      viewMode: "split",
+      composeState: null,
       selectedEmailId: null,
       selectedThreadId: null,
       focusedThreadEmailId: null,
@@ -1091,7 +1096,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Compose actions
   openCompose: (mode, replyToEmailId, restoredDraft) => {
     const s = get();
-    const target = replyToEmailId ? s.emails.find((e) => e.id === replyToEmailId) : undefined;
+    const target = replyToEmailId
+      ? (s.emails.find((e) => e.id === replyToEmailId) ??
+        s.sentEmails.find((e) => e.id === replyToEmailId))
+      : undefined;
     if (mode !== "new" && !target) {
       s.setNotice("Open the conversation to reply.");
       return;
@@ -1133,6 +1141,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedEmailId: null,
       selectedDraftId: null,
       focusedThreadEmailId: null,
+      viewMode: "split",
+      composeState: null,
       activeSearchQuery: query,
       activeSearchResults: results,
       isSearchOpen: false,
@@ -1140,6 +1150,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       remoteSearchStatus: "searching",
       remoteSearchError: null,
       remoteSearchNextPageToken: null,
+      failedSearchPages: {},
       remoteSearchLoadingMore: false,
     })),
   setActiveSearchResults: (results) => set({ activeSearchResults: results }),
@@ -1171,6 +1182,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       remoteSearchResults: [],
       remoteSearchError: null,
       remoteSearchNextPageToken: null,
+      failedSearchPages: {},
       remoteSearchLoadingMore: false,
     }),
   setRemoteSearchNextPageToken: (token) => set({ remoteSearchNextPageToken: token }),
@@ -1189,7 +1201,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRemoteSearchLoadingMore: (loading) => set({ remoteSearchLoadingMore: loading }),
 
   // View mode actions
-  setViewMode: (mode) => set({ viewMode: mode }),
+  setViewMode: (mode) =>
+    set({
+      viewMode: mode,
+      ...(mode === "split"
+        ? { composeState: null, isInlineReplyOpen: false, inlineReplyToEmailId: null }
+        : {}),
+    }),
 
   // Sidebar tab actions
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
@@ -1269,6 +1287,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         : {
             ...clearedSearchState(s.activeSearchRequestId),
             currentSplitId: id,
+            viewMode: "split",
+            composeState: null,
             selectedThreadId: null,
             selectedEmailId: null,
             focusedThreadEmailId: null,
@@ -1756,7 +1776,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Local drafts actions
   setLocalDrafts: (drafts) => set({ localDrafts: drafts }),
-  addLocalDraft: (draft) => set((state) => ({ localDrafts: [draft, ...state.localDrafts] })),
+  addLocalDraft: (draft) =>
+    set((state) => ({
+      localDrafts: [draft, ...state.localDrafts.filter((d) => d.id !== draft.id)],
+    })),
   removeLocalDraft: (draftId) =>
     set((state) => ({ localDrafts: state.localDrafts.filter((d) => d.id !== draftId) })),
   updateLocalDraft: (draftId, updates) =>

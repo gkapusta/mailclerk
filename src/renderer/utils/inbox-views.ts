@@ -22,7 +22,6 @@ export function customViews(splits: InboxSplit[], account: string | null) {
     .filter((s) => {
       const [c] = s.conditions;
       return (
-        !account ||
         s.exclusive ||
         s.conditions.length !== 1 ||
         c.negate ||

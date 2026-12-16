@@ -99,11 +99,13 @@ export function ExtensionPanelSlot({
     <div
       className={`flex flex-col overflow-hidden ${!isFirst ? "border-t border-gray-200 dark:border-gray-700" : ""}`}
     >
-      <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
-        <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-          {title}
-        </h3>
-      </div>
+      {title.toLowerCase() !== "sender" && (
+        <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/50">
+          <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+            {title}
+          </h3>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto">
         <Component
           email={email}

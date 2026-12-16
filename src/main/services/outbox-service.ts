@@ -99,6 +99,7 @@ export class OutboxService extends EventEmitter {
       if (item.delivery?.scheduledId) updateScheduledMessageStatus(item.id, "cancelled");
       deleteOutboxItem(id);
     })();
+    if (item.delivery?.scheduledId) this.emit("cancelled", { id }, item);
     this.changed();
     this.wake();
     return true;

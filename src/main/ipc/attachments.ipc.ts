@@ -8,7 +8,7 @@ import type { IpcResponse, AttachmentMeta } from "../../shared/types";
 
 interface LocalFileAttachment {
   filename: string;
-  path: string;
+  content: string;
   mimeType: string;
   size: number;
 }
@@ -16,11 +16,11 @@ interface LocalFileAttachment {
 const DroppedPathsSchema = z.array(z.string().refine(isAbsolute, "expected an absolute path"));
 
 /**
- * Picked and dropped files become the same attachment, read from disk by path
- * at send time. A dropped folder is skipped rather than failing the drop.
+ * Capture selected bytes once so subsequent edits and sends survive a move
+ * or rename. A dropped folder is skipped.
  */
 async function describeLocalFiles(paths: string[]): Promise<LocalFileAttachment[]> {
-  const { stat } = await import("fs/promises");
+  const { stat, readFile } = await import("fs/promises");
   const { lookup } = await import("mime-types");
 
   const files = await Promise.all(
@@ -30,7 +30,7 @@ async function describeLocalFiles(paths: string[]): Promise<LocalFileAttachment[
       const filename = basename(filePath) || "file";
       return {
         filename,
-        path: filePath,
+        content: (await readFile(filePath)).toString("base64"),
         mimeType: lookup(filename) || "application/octet-stream",
         size: stats.size,
       };

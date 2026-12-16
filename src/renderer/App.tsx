@@ -1,3 +1,5 @@
+import { useDismiss } from "./hooks/useDismiss";
+import { ClassificationExplanation } from "./components/AnalysisPrioritySection";
 import { Briefing } from "./components/Briefing";
 import { useEffect, useState, useCallback, useRef, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -235,6 +237,7 @@ function SearchResultsView() {
   const activeSearchQuery = useAppStore((s) => s.activeSearchQuery);
   const activeSearchResults = useAppStore((s) => s.activeSearchResults);
   const remoteSearchResults = useAppStore((s) => s.remoteSearchResults);
+  const remoteSearchError = useAppStore((s) => s.remoteSearchError);
   const remoteSearchStatus = useAppStore((s) => s.remoteSearchStatus);
   const selectedThreadId = useAppStore((s) => s.selectedThreadId);
   const currentAccountId = useAppStore((s) => s.currentAccountId);
@@ -267,7 +270,7 @@ function SearchResultsView() {
     [addEmails, setSelectedDraftId, setSelectedEmailId, setSelectedThreadId, setViewMode],
   );
 
-  const retryRemoteSearch = useCallback(() => void loadRemotePage(), []);
+  const retryRemoteSearch = useCallback(() => void loadRemotePage("retry"), []);
   const loadMoreResults = useCallback(() => void loadRemotePage(true), []);
 
   // IntersectionObserver to detect scroll-to-bottom for infinite scroll.
@@ -313,7 +316,7 @@ function SearchResultsView() {
     if (selectedIndex >= 0) virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
   }, [selectedIndex, virtualizer]);
 
-  const hasMoreResults = !!remoteSearchNextPageToken && remoteSearchStatus === "complete";
+  const hasMoreResults = !!remoteSearchNextPageToken && remoteSearchStatus !== "searching";
 
   return (
     <div className="flex-1 min-w-0 flex flex-col bg-white dark:bg-gray-800">
@@ -445,8 +448,9 @@ function SearchResultsView() {
 
         {remoteSearchStatus === "error" && (
           <div className="px-3 py-2 flex items-center gap-2 text-xs border-t border-gray-200 dark:border-gray-700">
-            <span className="text-red-600 dark:text-red-400">Gmail search failed</span>
+            <span className="text-red-600 dark:text-red-400">{remoteSearchError}</span>
             <button
+              disabled={remoteSearchLoadingMore}
               onClick={retryRemoteSearch}
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
@@ -1459,6 +1463,10 @@ export default function App() {
     }
   }, [scheduledPanelOpen, scheduledMessageStats, fetchScheduledMessages]);
 
+  useDismiss(
+    scheduledPanelOpen && !isSearchOpen && !isCommandPaletteOpen && !isAgentPaletteOpen,
+    () => setScheduledPanelOpen(false),
+  );
   // Close scheduled panel on outside click
   useEffect(() => {
     if (!scheduledPanelOpen) return;
@@ -2184,7 +2192,9 @@ export default function App() {
 
         {/* Preview sidebar — kept mounted across view mode transitions to avoid
             expensive unmount/remount of agent trace timelines */}
-        {(!activeSearchQuery || viewMode === "full") && <EmailPreviewSidebar />}
+        {composeState?.mode !== "new" && (!activeSearchQuery || viewMode === "full") && (
+          <EmailPreviewSidebar />
+        )}
       </div>
 
       {/* Keyboard hints bar */}
@@ -2195,31 +2205,11 @@ export default function App() {
 
       {/* Command Palette */}
       {isCommandPaletteOpen && (
-        <CommandPalette
-          isOpen={isCommandPaletteOpen}
-          onClose={() => {
-            closeCommandPalette();
-            // When closing a palette while compose is open, the palette's input is
-            // removed and focus falls to <body>. Restore focus to the compose editor
-            // so the next Escape properly closes compose via its container handler.
-            if (composeState?.isOpen) {
-              setTimeout(() => document.querySelector<HTMLElement>(".ProseMirror")?.focus(), 0);
-            }
-          }}
-        />
+        <CommandPalette isOpen={isCommandPaletteOpen} onClose={closeCommandPalette} />
       )}
+      <AgentCommandPalette isOpen={isAgentPaletteOpen} onClose={() => setAgentPaletteOpen(false)} />
 
-      {/* Agent Command Palette */}
-      <AgentCommandPalette
-        isOpen={isAgentPaletteOpen}
-        onClose={() => {
-          setAgentPaletteOpen(false);
-          if (composeState?.isOpen) {
-            setTimeout(() => document.querySelector<HTMLElement>(".ProseMirror")?.focus(), 0);
-          }
-        }}
-      />
-
+      <ClassificationExplanation />
       {/* Keyboard Shortcuts Help */}
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 

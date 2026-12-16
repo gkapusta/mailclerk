@@ -1,6 +1,6 @@
 import { splitAddressList } from "../../shared/utils/address-parsing";
 import { extractAddress } from "../../shared/reply-recipients";
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useLayoutEffect } from "react";
 import type { IpcResponse, ContactSuggestion } from "../../shared/types";
 
 interface AddressInputProps {
@@ -9,6 +9,8 @@ interface AddressInputProps {
   onChange: (addresses: string[]) => void;
   placeholder?: string;
   autoFocus?: boolean;
+  pending?: string;
+  onPending?: (field: string, value: string) => void;
   /** Map of lowercase email → display name. When provided, chips show names instead of bare emails. */
   nameMap?: Map<string, string>;
   /** Called when Tab is pressed so the parent can move focus to the next field */
@@ -31,6 +33,8 @@ export function AddressInput({
   onChange,
   placeholder,
   autoFocus,
+  pending,
+  onPending,
   nameMap,
   onTab,
   inputRef: externalRef,
@@ -39,12 +43,20 @@ export function AddressInput({
   onChipDragStart,
   onSuggestionSelected,
 }: AddressInputProps) {
-  const [inputValue, setInputValue] = useState("");
+  const [inputValue, setInputValue] = useState(pending ?? "");
+  useLayoutEffect(() => {
+    if (fieldId) onPending?.(fieldId, inputValue);
+  }, [fieldId, inputValue, onPending]);
   const [suggestions, setSuggestions] = useState<ContactSuggestion[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const internalRef = useRef<HTMLInputElement>(null);
   const inputRef = externalRef ?? internalRef;
+  useEffect(() => {
+    if (!autoFocus) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [autoFocus, inputRef]);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   // Track when Tab navigation is handling the value, so handleBlur doesn't duplicate it
   const isTabNavigating = useRef(false);
@@ -320,7 +332,6 @@ export function AddressInput({
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           placeholder={value.length === 0 ? placeholder : ""}
-          autoFocus={autoFocus}
           className="flex-1 min-w-[120px] text-sm dark:text-gray-100 dark:placeholder-gray-400 bg-transparent"
           style={{ outline: "none", border: "none", boxShadow: "none" }}
         />

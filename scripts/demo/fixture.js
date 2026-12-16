@@ -70,7 +70,13 @@ const messages = [
     needsReply: !!needsReply,
     reason: snippet,
     analyzedAt: Date.now(),
-    classification: { labels, decidedBy: "jev" },
+    classification: {
+      labels,
+      decidedBy: "jev",
+      replySource: "jev",
+      confident: true,
+      jevReplyProbability: needsReply ? 0.93 : 0.07,
+    },
   },
   draft:
     i === 0
@@ -125,6 +131,23 @@ const map = {
   "extensions.getEnrichments": [],
   "extensions.enrichEmail": [],
 };
+const themeListeners = new Set();
+const success = (data) => Promise.resolve({ success: true, data });
+function search(query, accountId, limit = 20) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  return messages
+    .filter(
+      (m) =>
+        (!accountId || accountId === m.accountId) &&
+        terms.every((term) => {
+          const [field, ...value] = term.split(":");
+          if (value.length && ["from", "to", "subject"].includes(field))
+            return m[field].toLowerCase().includes(value.join(":"));
+          return [m.from, m.to, m.subject, m.snippet].join(" ").toLowerCase().includes(term);
+        }),
+    )
+    .slice(0, limit);
+}
 window.api = new Proxy(
   {},
   {
@@ -135,8 +158,59 @@ window.api = new Proxy(
           get:
             (_, f) =>
             (...args) => {
+              const k = mod + "." + f;
+              if (k === "theme.onChange") {
+                themeListeners.add(args[0]);
+                return () => themeListeners.delete(args[0]);
+              }
+              if (k === "theme.removeAllListeners") return themeListeners.clear();
+              if (k === "theme.set") {
+                const preference = args[0];
+                const resolved =
+                  preference === "system"
+                    ? matchMedia("(prefers-color-scheme: dark)").matches
+                      ? "dark"
+                      : "light"
+                    : preference;
+                map["theme.get"] = { preference, resolved };
+                themeListeners.forEach((listener) => listener(map["theme.get"]));
+                return success(map["theme.get"]);
+              }
+              if (k === "search.query")
+                return success(search(args[0], args[1]?.accountId, args[1]?.limit));
+              if (k === "emails.search") return success(search(...args));
+              if (k === "emails.searchRemote") return success({ emails: search(...args) });
+              const drafts = map["compose.listLocalDrafts"];
+              if (k === "compose.saveLocalDraft" || k === "compose.updateLocalDraft") {
+                const now = Date.now();
+                const data =
+                  args.length === 1
+                    ? { id: crypto.randomUUID(), createdAt: now, ...args[0] }
+                    : drafts.find((d) => d.id === args[0]);
+                if (!data) return Promise.resolve({ success: false, error: "Draft missing" });
+                if (args.length === 1) drafts.push(data);
+                Object.assign(data, args[1], { updatedAt: now });
+                return success({ ...data });
+              }
+              if (k === "compose.deleteLocalDraft") {
+                map["compose.listLocalDrafts"] = drafts.filter((d) => d.id !== args[0]);
+                return success();
+              }
+              if (k === "drafts.save" || k === "analysis.overridePriority") return success();
+              if (k === "analysis.routeSender")
+                return success(
+                  messages
+                    .filter((m) => m.id === args[0])
+                    .map((m) => ({
+                      ...m,
+                      analysis: {
+                        ...m.analysis,
+                        classification: { ...m.analysis.classification, route: args[1] },
+                      },
+                    })),
+                );
               if (f.startsWith("on") || f.startsWith("remove")) return () => {};
-              let k = mod + "." + f;
+
               if (k === "emails.getThread")
                 return Promise.resolve({
                   success: true,

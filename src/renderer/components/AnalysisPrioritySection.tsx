@@ -1,5 +1,5 @@
-import { setSenderRoute } from "../utils/triage";
-import { useState, useEffect } from "react";
+import { setSenderRoute, toggleReply } from "../utils/triage";
+import { useState, useEffect, useRef } from "react";
 import type { Classification, DashboardEmail } from "../../shared/types";
 import { useAppStore } from "../store";
 import { LabelChips, LABEL_CHIP_CLASSES } from "./LabelChips";
@@ -180,12 +180,14 @@ export function AnalysisPrioritySection({
                   ? "Model"
                   : ""}
           </span>
-          <span
-            className="text-gray-600 dark:text-gray-300 flex-1 min-w-32 truncate"
-            title={analysis.reason}
+          <button
+            type="button"
+            className="text-left text-gray-600 dark:text-gray-300 flex-1 min-w-32 truncate hover:underline"
+            title="Why this classification?"
+            onClick={() => useAppStore.setState({ explanationEmailId: email.id })}
           >
-            {analysis.reason}
-          </span>
+            {analysis.reason || "Why this classification?"}
+          </button>
           <SenderRoute email={email} />
           <button
             onClick={() => setIsEditing(true)}
@@ -232,6 +234,8 @@ export function AnalysisPrioritySection({
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleSave();
                 if (e.key === "Escape") {
+                  e.stopPropagation();
+                  e.preventDefault();
                   setIsEditing(false);
                   setSelectedValue(current);
                   setReason("");
@@ -282,7 +286,7 @@ function SenderRoute({ email }: { email: DashboardEmail }) {
   return (
     <select
       aria-label="Always route this sender"
-      className="appearance-none bg-transparent text-xs text-gray-600 dark:text-gray-300 pr-7"
+      className="appearance-auto rounded-md border-gray-200 dark:border-gray-600 bg-none bg-transparent py-1 px-2 text-xs text-gray-600 dark:text-gray-300"
       value={route ?? ""}
       onChange={(e) => void setSenderRoute(email, e.target.value as "important" | "other" | "")}
     >
@@ -290,5 +294,75 @@ function SenderRoute({ email }: { email: DashboardEmail }) {
       <option value="important">Always Important</option>
       <option value="other">Always Other</option>
     </select>
+  );
+}
+
+// Both the command palette and message header inspect the same stored decision.
+// The probability belongs to Jev's binary question, even when a model took over.
+export function ClassificationExplanation() {
+  const id = useAppStore((s) => s.explanationEmailId);
+  const email = useAppStore((s) =>
+    id ? (s.emails.find((e) => e.id === id) ?? s.sentEmails.find((e) => e.id === id)) : undefined,
+  );
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (email?.analysis && !ref.current?.open) ref.current?.showModal();
+  }, [email]);
+  if (!email?.analysis) return null;
+  const { classification, needsReply, reason } = email.analysis;
+  const source = classification?.replySource;
+  const probability = classification?.jevReplyProbability;
+  const confidence = source !== "user" && classification?.confident;
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="why-heading"
+      onClose={() => useAppStore.setState({ explanationEmailId: null })}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) e.currentTarget.close();
+      }}
+      className="w-[26rem] rounded-xl shadow-xl backdrop:bg-black/30 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 p-0"
+    >
+      <div className="p-5">
+        <div className="flex items-center justify-between gap-4">
+          <h2 id="why-heading" className="font-semibold">
+            {needsReply ? "Needs reply" : "No reply needed"}
+          </h2>
+          <button
+            className="text-sm text-gray-500 dark:text-gray-400"
+            onClick={() => ref.current?.close()}
+          >
+            Close
+          </button>
+        </div>
+        <p className="text-xs mt-1 text-gray-500 dark:text-gray-400">
+          {source === "user"
+            ? "Your correction"
+            : source === "jev"
+              ? "Jev"
+              : source === "llm"
+                ? "Language model"
+                : "MailClerk"}
+          {confidence && " · High confidence"}
+        </p>
+        <p className="text-sm leading-relaxed mt-4">
+          {reason || classification?.evidence || "No explanation recorded."}
+        </p>
+        {source !== "user" && probability != null && (
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            Jev estimated a {Math.round(probability * 100)}% chance a reply was needed.
+          </p>
+        )}
+        <div className="mt-5 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
+          <button
+            className="text-sm font-medium text-blue-600 dark:text-blue-400"
+            onClick={() => void toggleReply(email)}
+          >
+            {needsReply ? "Mark as no reply needed" : "Mark as needs reply"}
+          </button>
+          <SenderRoute email={email} />
+        </div>
+      </div>
+    </dialog>
   );
 }

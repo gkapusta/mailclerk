@@ -1,3 +1,4 @@
+import { useDismiss } from "../hooks/useDismiss";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "../store";
@@ -160,6 +161,7 @@ interface AgentCommandPaletteProps {
 }
 
 export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProps) {
+  useDismiss(isOpen, onClose);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -368,11 +370,6 @@ export function AgentCommandPalette({ isOpen, onClose }: AgentCommandPaletteProp
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       switch (e.key) {
-        case "Escape":
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          break;
         case "ArrowDown":
           e.preventDefault();
           setSelectedIndex((i) => Math.min(i + 1, filteredActions.length - 1));

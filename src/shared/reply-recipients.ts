@@ -22,6 +22,7 @@ export interface ReplyRecipientSource {
   to: string;
   cc?: string;
   replyTo?: string;
+  labelIds?: readonly string[];
 }
 
 /**
@@ -45,12 +46,21 @@ export function computeReplyRecipients(
 ): { to: string[]; cc: string[] } {
   if (mode === "forward") return { to: [], cc: [] };
 
-  const to = replyTargets(email);
+  // Continuing a conversation from Sent should reach the original recipient,
+  // even when we sent as an alias. Never surface blind recipients.
+  const sent = email.labelIds?.includes("SENT");
+  const self = new Set(selfAddresses.map((a) => a.toLowerCase()));
+  if (sent) self.add(extractAddress(email.from).toLowerCase());
+  const to = sent
+    ? [...parseAddressList(email.to), ...parseAddressList(email.cc)]
+        .filter((address) => !self.has(address.toLowerCase()))
+        .slice(0, 1)
+    : replyTargets(email);
   if (mode !== "reply-all") return { to, cc: [] };
 
   // Everyone on the original To/CC minus the reply targets (already in To) and
   // the user. A list address in the original To stays, as in Gmail.
-  const exclude = new Set([...to, ...selfAddresses].map((a) => a.toLowerCase()));
+  const exclude = new Set([...to, ...self].map((a) => a.toLowerCase()));
   const cc: string[] = [];
   for (const addr of [...parseAddressList(email.to), ...parseAddressList(email.cc)]) {
     const lower = addr.toLowerCase();

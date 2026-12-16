@@ -995,6 +995,9 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                                 </span>
                               </div>
                               <button
+                                role="switch"
+                                aria-checked={cal.visible}
+                                aria-label={"Show " + (cal.calendarName ?? cal.calendarId)}
                                 onClick={() =>
                                   handleCalendarVisibility(
                                     cal.accountId,
@@ -1203,6 +1206,9 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
 
                     <div className="flex items-center space-x-3">
                       <button
+                        role="switch"
+                        aria-checked={editingSignature.isDefault}
+                        aria-label="Default signature"
                         onClick={() =>
                           setEditingSignature({
                             ...editingSignature,
@@ -1804,8 +1810,8 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                       Other
                     </li>
                     <li>
-                      <strong>Sender Profiles:</strong> Looks up sender information for all inbox
-                      emails
+                      <strong>Sender profiles</strong> use web research for actionable mail only
+                      when you enable sender lookup.
                     </li>
                     <li>
                       <strong>Extension Enrichments:</strong> Runs extension plugins to enrich email
@@ -1845,6 +1851,9 @@ export function SettingsPanel({ onClose, initialTab }: SettingsPanelProps) {
                     </p>
                   </div>
                   <button
+                    role="switch"
+                    aria-checked={browserEnabled}
+                    aria-label="Browser automation"
                     onClick={() => setBrowserEnabled(!browserEnabled)}
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                       browserEnabled ? "bg-purple-600" : "bg-gray-300 dark:bg-gray-600"

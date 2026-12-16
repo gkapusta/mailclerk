@@ -1,3 +1,4 @@
+import { useDismiss } from "../hooks/useDismiss";
 import { searchAccounts, loadRemotePage } from "../utils/remote-search";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useAppStore } from "../store";
@@ -83,6 +84,7 @@ interface SearchBarProps {
 const SEARCH_ALL_KEY = "search-all-mail";
 
 export function SearchBar({ isOpen, onClose }: SearchBarProps) {
+  useDismiss(isOpen, onClose);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [remoteResults, setRemoteResults] = useState<SearchResult[]>([]);
@@ -202,19 +204,17 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
         const { emails } = await searchAccounts(query, ids, 10);
         if (cancelled) return;
         setRemoteResults(
-          emails
-            .slice(0, 10)
-            .map((e) => ({
-              id: e.id,
-              threadId: e.threadId,
-              accountId: e.accountId,
-              subject: e.subject,
-              from: e.from,
-              to: e.to,
-              date: e.date,
-              snippet: e.snippet ?? "",
-              rank: 0,
-            })),
+          emails.slice(0, 10).map((e) => ({
+            id: e.id,
+            threadId: e.threadId,
+            accountId: e.accountId,
+            subject: e.subject,
+            from: e.from,
+            to: e.to,
+            date: e.date,
+            snippet: e.snippet ?? "",
+            rank: 0,
+          })),
         );
       } catch (error) {
         // Non-fatal: the dropdown still shows local results
@@ -294,11 +294,6 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
       const keyAt = (index: number): string | null =>
         index === searchAllMailIndex ? SEARCH_ALL_KEY : (displayResults[index]?.id ?? null);
       switch (e.key) {
-        case "Escape":
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          break;
         case "ArrowDown":
           e.preventDefault();
           // Allow navigating to the "search all mail" row at the end

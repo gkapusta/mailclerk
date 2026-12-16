@@ -1,4 +1,4 @@
-import type { DraftContent } from "../../shared/types";
+import type { Snapshot } from "../hooks/useDraftSession";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useAppStore } from "../store";
 import DOMPurify from "dompurify";
@@ -9,7 +9,7 @@ import { ComposeAttachmentList } from "./AttachmentList";
 import type { ReplyInfo, IpcResponse, AttachmentMeta, MemoryScope } from "../../shared/types";
 import type { RestoredDraft } from "../store";
 import { useComposeForm } from "../hooks/useComposeForm";
-import type { ComposeFormState } from "../hooks/useComposeForm";
+import { useDraftSession, type Commit } from "../hooks/useDraftSession";
 import { ComposeToolbar } from "./ComposeToolbar";
 import { FromSelector } from "./FromSelector";
 import { CrossAccountFromSelector } from "./CrossAccountFromSelector";
@@ -24,6 +24,42 @@ function recipientsReady(root: HTMLElement | null, setError: (error: string) => 
   unfinished.focus();
   setError("Finish entering the recipient first.");
   return false;
+}
+
+// Tiptap consumes Escape even with no suggestion open. Capture it only in
+// the editor itself and leave address completion and nested controls alone.
+function useComposerKeys(
+  root: React.RefObject<HTMLDivElement>,
+  send: (archive: boolean) => Promise<void>,
+  close?: () => void,
+) {
+  useEffect(() => {
+    const container = root.current;
+    if (!container) return;
+    function keys(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || !(e.target instanceof HTMLElement)) return;
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void send(e.shiftKey);
+        return;
+      }
+      if (
+        e.key !== "Escape" ||
+        e.target.matches('[data-autocomplete="open"]') ||
+        e.target.closest("[role=dialog]") ||
+        document.querySelector("[data-tippy-root] [data-state=visible]")
+      )
+        return;
+      if (!e.target.closest(".ProseMirror, input, textarea, select") && !close) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (close) close();
+      else e.target.blur();
+    }
+    container.addEventListener("keydown", keys, true);
+    return () => container.removeEventListener("keydown", keys, true);
+  }, [root, send, close]);
 }
 
 const firstName = extractFirstName;
@@ -49,16 +85,14 @@ export function InlineReply({
   composeMode,
   replyToEmailId,
   onSend,
-  onCancel,
+  onClear,
   onScheduled,
-  onContentChange,
-  onToChange,
-  onCcChange,
-  onBccChange,
+  onEdit,
   restoredDraft,
   draftEmailId,
   watchedDraftEmailId,
   onDiscardDraft,
+  onCommit,
   nameMap: externalNameMap,
 }: {
   replyInfo: ReplyInfo;
@@ -67,12 +101,9 @@ export function InlineReply({
   composeMode: "reply" | "reply-all" | "forward";
   replyToEmailId: string;
   onSend: (sentInfo: SentMessageInfo) => void;
-  onCancel: () => void;
+  onClear: () => void;
   onScheduled: () => void;
-  onContentChange?: (content: DraftContent & { bodyText: string }) => void;
-  onToChange?: (to: string[]) => void;
-  onCcChange?: (cc: string[]) => void;
-  onBccChange?: (bcc: string[]) => void;
+  onEdit: (snapshot: Snapshot) => void;
   restoredDraft?: RestoredDraft | null;
   /** Email ID that owns the AI-generated draft (for refine/revert). */
   draftEmailId?: string;
@@ -81,7 +112,8 @@ export function InlineReply({
    *  the agent's update overrides the user's edits. */
   watchedDraftEmailId?: string;
   /** Callback to discard the AI draft entirely. */
-  onDiscardDraft?: () => void;
+  onDiscardDraft: () => void;
+  onCommit?: Commit;
   /** Map of lowercase email → display name for rendering name chips */
   nameMap?: Map<string, string>;
 }) {
@@ -95,15 +127,21 @@ export function InlineReply({
 
   const form = useComposeForm({
     accountId,
+    initialPending: restoredDraft?.pendingRecipients,
     restoredDelivery:
       restoredDraft?.delivery ??
-      (restoredDraft?.attachments || restoredDraft?.from
+      (restoredDraft?.attachments ||
+      restoredDraft?.from ||
+      restoredDraft?.recipientNames ||
+      restoredDraft?.remindAt
         ? {
             accountId,
             to: restoredDraft.to ?? [],
             subject: replyInfo.subject,
             from: restoredDraft.from,
             attachments: restoredDraft.attachments,
+            recipientNames: restoredDraft.recipientNames,
+            remindAt: restoredDraft.remindAt,
           }
         : undefined),
     initialTo: restoredDraft?.to !== undefined ? restoredDraft.to : isForward ? [] : replyInfo.to,
@@ -119,7 +157,6 @@ export function InlineReply({
     initialBodyText: restoredDraft?.bodyText || "",
     replyInfo,
     isForward,
-    composeMode,
     replyToEmailId,
     forwardAttachmentSource:
       isForward && replyInfo.forwardedAttachments?.length
@@ -127,6 +164,12 @@ export function InlineReply({
         : undefined,
   });
 
+  const session = useDraftSession(form, accountId, restoredDraft, {
+    commit: onCommit,
+    clear: onClear,
+    forward: isForward,
+    onEdit,
+  });
   // Merge external nameMap (from thread context) with autocomplete-derived nameMap
   const mergedNameMap = useMemo(() => {
     if (!externalNameMap) return form.nameMap;
@@ -135,55 +178,10 @@ export function InlineReply({
     return merged;
   }, [externalNameMap, form.nameMap]);
 
-  useEffect(() => {
-    if (form.loadingForwardAttachments || form.forwardError) return;
-    onContentChange?.({
-      bodyHtml: form.bodyHtml,
-      bodyText: form.bodyText,
-      attachments: form.composeAttachments,
-      from: form.from,
-      subject: form.subject,
-    });
-  }, [
-    form.bodyHtml,
-    form.bodyText,
-    form.composeAttachments,
-    form.from,
-    form.subject,
-    form.loadingForwardAttachments,
-    form.forwardError,
-  ]);
-
-  // Notify parent of To/Cc/Bcc changes so savePendingDraft can persist them.
-  // Emit formatted "Name <email>" addresses so display names survive save/restore.
-  useEffect(() => {
-    const formatted = form.to.map((email) => {
-      const name = mergedNameMap.get(email.toLowerCase());
-      return name ? `${name} <${email}>` : email;
-    });
-    onToChange?.(formatted);
-  }, [form.to, mergedNameMap, onToChange]);
-
-  useEffect(() => {
-    const formatted = form.cc.map((email) => {
-      const name = mergedNameMap.get(email.toLowerCase());
-      return name ? `${name} <${email}>` : email;
-    });
-    onCcChange?.(formatted);
-  }, [form.cc, mergedNameMap, onCcChange]);
-
-  useEffect(() => {
-    const formatted = form.bcc.map((email) => {
-      const name = mergedNameMap.get(email.toLowerCase());
-      return name ? `${name} <${email}>` : email;
-    });
-    onBccChange?.(formatted);
-  }, [form.bcc, mergedNameMap, onBccChange]);
-
   // Progressive disclosure: collapsed summary vs expanded address fields
   // Forward mode starts expanded since there are no initial recipients
   const [showAddressFields, setShowAddressFields] = useState(
-    isForward || !!restoredDraft?.bcc?.length,
+    isForward || !!restoredDraft?.bcc?.length || !!restoredDraft?.pendingRecipients,
   );
 
   // When a chip drag starts, also reveal address fields
@@ -314,7 +312,6 @@ export function InlineReply({
     const newHtml = externalDraft.rich?.bodyHtml ?? draftBodyToHtml(externalDraft.body);
     setEditorInitialContent(newHtml);
     form.handleEditorChange(newHtml, externalDraft.body);
-    onContentChange?.({ bodyHtml: newHtml, bodyText: externalDraft.body });
     // Clear any pre-refine snapshot — otherwise the "Revert" button would
     // silently replace the freshly regenerated body with the old pre-refine one.
     setPreRefineContent(null);
@@ -328,7 +325,7 @@ export function InlineReply({
       form.setBcc(externalDraft.bcc);
     }
     // Deps intentionally limited to createdAt — the signal that an external save
-    // happened. Other values (form, onContentChange, externalDraft) are read from
+    // happened. Other values (form, externalDraft) are read from
     // the latest render closure when the effect fires.
   }, [externalDraftCreatedAt]);
 
@@ -360,7 +357,6 @@ export function InlineReply({
         setEditorInitialContent(refinedHtml);
         // Push new content into the form via handleEditorChange
         form.handleEditorChange(refinedHtml, refinedText);
-        onContentChange?.({ bodyHtml: refinedHtml, bodyText: refinedText });
         if (quick) return;
         // Offer to save the critique as a memory for future drafts
         const critiqueText = refineCritique;
@@ -421,7 +417,6 @@ export function InlineReply({
       isRefining,
       form.bodyHtml,
       form.bodyText,
-      onContentChange,
       form.setError,
       form.handleEditorChange,
       senderEmail,
@@ -433,26 +428,21 @@ export function InlineReply({
     if (!preRefineContent) return;
     setEditorInitialContent(preRefineContent.bodyHtml);
     form.handleEditorChange(preRefineContent.bodyHtml, preRefineContent.bodyText);
-    onContentChange?.(preRefineContent);
     setPreRefineContent(null);
-  }, [preRefineContent, onContentChange, form.handleEditorChange]);
-
-  // Wrap editor onChange to also notify parent
-  const handleEditorChange = useCallback(
-    (html: string, text: string) => {
-      form.handleEditorChange(html, text);
-      onContentChange?.({ bodyHtml: html, bodyText: text });
-    },
-    [form.handleEditorChange, onContentChange],
-  );
+  }, [preRefineContent, form.handleEditorChange]);
 
   // Send with optimistic update support
   const handleSend = useCallback(
     async (archiveOnce = false) => {
+      if (Object.values(form.pendingRecipients ?? {}).some(Boolean)) {
+        form.setError("Finish entering the recipient first.");
+        return;
+      }
       if (!recipientsReady(containerRef.current, form.setError)) return;
       if (!form.canSend || form.isSending) return;
       const response = await form.send(archiveOnce);
       if (response?.success && response.data) {
+        session.finish(true);
         onSend({
           id: "pending-" + response.data.id,
           archive: !isForward && (archiveOnce || useAppStore.getState().sendAndArchive),
@@ -480,57 +470,23 @@ export function InlineReply({
 
   const handleScheduleSend = useCallback(
     async (scheduledAt: number) => {
+      if (Object.values(form.pendingRecipients ?? {}).some(Boolean)) {
+        form.setError("Finish entering the recipient first.");
+        return;
+      }
       if (!recipientsReady(containerRef.current, form.setError)) return;
       const success = await form.scheduleSend(scheduledAt);
-      if (success) onScheduled();
+      if (success) {
+        session.finish(true);
+        onScheduled();
+      }
     },
     [form.scheduleSend, onScheduled],
   );
 
   const [showQuotedContent, setShowQuotedContent] = useState(false);
 
-  // Handle Cmd+Enter to send (capture phase to beat ProseMirror's Enter handler)
-  useEffect(() => {
-    const handleCmdEnter = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        void handleSend(e.shiftKey);
-      }
-    };
-
-    const container = containerRef.current;
-    if (container) {
-      container.addEventListener("keydown", handleCmdEnter, { capture: true });
-      return () => container.removeEventListener("keydown", handleCmdEnter, { capture: true });
-    }
-  }, [handleSend]);
-
-  // Handle Escape to blur (bubble phase so ProseMirror processes Escape first)
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (
-          e.defaultPrevented ||
-          (e.target instanceof Element && e.target.matches('[data-autocomplete="open"]'))
-        )
-          return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
-        containerRef.current?.querySelectorAll("iframe").forEach((iframe) => {
-          iframe.blur();
-        });
-      }
-    };
-
-    const container = containerRef.current;
-    if (container) {
-      container.addEventListener("keydown", handleEscape);
-      return () => container.removeEventListener("keydown", handleEscape);
-    }
-  }, []);
+  useComposerKeys(containerRef, handleSend);
 
   // Build summary text: "Draft to Thomas, Kelley & Jon"
   const summaryText = useMemo(() => {
@@ -587,6 +543,9 @@ export function InlineReply({
             </span>
           )}
           <div className="flex items-center gap-1">
+            <span role="status" className="text-xs text-gray-500 dark:text-gray-400">
+              {session.status}
+            </span>
             {showAddressFields && (
               <>
                 {!isForward && (
@@ -622,7 +581,10 @@ export function InlineReply({
               </>
             )}
             <button
-              onClick={onDiscardDraft ?? onCancel}
+              onClick={() => {
+                session.finish(true);
+                onDiscardDraft();
+              }}
               className="text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 p-1"
               data-testid="inline-compose-close"
               title="Discard draft"
@@ -651,6 +613,8 @@ export function InlineReply({
                   nameMap={mergedNameMap}
                   onSuggestionSelected={form.handleSuggestionSelected}
                   fieldId="to"
+                  pending={form.pendingRecipients?.to}
+                  onPending={form.onPending}
                   onChipDrop={(email, sourceField) =>
                     form.handleRecipientDrop("to", email, sourceField)
                   }
@@ -687,6 +651,8 @@ export function InlineReply({
                   nameMap={mergedNameMap}
                   onSuggestionSelected={form.handleSuggestionSelected}
                   fieldId="cc"
+                  pending={form.pendingRecipients?.cc}
+                  onPending={form.onPending}
                   onChipDrop={(email, sourceField) =>
                     form.handleRecipientDrop("cc", email, sourceField)
                   }
@@ -700,6 +666,8 @@ export function InlineReply({
                   nameMap={mergedNameMap}
                   onSuggestionSelected={form.handleSuggestionSelected}
                   fieldId="bcc"
+                  pending={form.pendingRecipients?.bcc}
+                  onPending={form.onPending}
                   onChipDrop={(email, sourceField) =>
                     form.handleRecipientDrop("bcc", email, sourceField)
                   }
@@ -722,7 +690,7 @@ export function InlineReply({
         <ComposeEditor
           accountId={accountId}
           initialContent={editorInitialContent}
-          onChange={handleEditorChange}
+          onChange={form.handleEditorChange}
           placeholder={isForward ? "Add a message..." : "Write your reply..."}
           autoFocus={!isForward && !restoredDraft?.skipAutoFocus}
           onAddToCc={handleMentionAddToCc}
@@ -1001,7 +969,7 @@ export function NewEmailCompose({
    * user switched accounts via CrossAccountFromSelector in unified mode.
    */
   onSend: (sentFromAccountId: string) => void;
-  onCancel: (formState: ComposeFormState, currentAccountId: string) => void;
+  onCancel: () => void;
   onDiscard?: () => void;
   initialDraft?: RestoredDraft | null;
 }) {
@@ -1022,6 +990,7 @@ export function NewEmailCompose({
 
   const form = useComposeForm({
     accountId,
+    initialPending: initialDraft?.pendingRecipients,
     restoredDelivery: initialDraft?.delivery,
     initialTo: initialDraft?.to ?? [],
     initialCc: initialDraft?.cc ?? [],
@@ -1031,6 +1000,7 @@ export function NewEmailCompose({
     initialBodyText: initialDraft?.bodyText || "",
   });
 
+  const session = useDraftSession(form, accountId, initialDraft);
   // Watch for external updates to this draft (e.g. from the agent's update_draft tool).
   // When the store's copy changes, push new content into the editor.
   const localDraftId = initialDraft?.localDraftId;
@@ -1077,11 +1047,16 @@ export function NewEmailCompose({
   // Send handler — uses the hook but needs custom subject and simpler callback
   const handleSend = useCallback(
     async (archiveOnce = false) => {
+      if (Object.values(form.pendingRecipients ?? {}).some(Boolean)) {
+        form.setError("Finish entering the recipient first.");
+        return;
+      }
       if (!recipientsReady(containerRef.current, form.setError)) return;
       if (!form.canSend || form.isSending) return;
 
       const result = await form.send(archiveOnce);
       if (result?.success) {
+        session.finish(true);
         onSend(accountId);
       }
     },
@@ -1090,54 +1065,21 @@ export function NewEmailCompose({
 
   const handleScheduleSend = useCallback(
     async (scheduledAt: number) => {
+      if (Object.values(form.pendingRecipients ?? {}).some(Boolean)) {
+        form.setError("Finish entering the recipient first.");
+        return;
+      }
       if (!recipientsReady(containerRef.current, form.setError)) return;
       const success = await form.scheduleSend(scheduledAt);
-      if (success) onSend(accountId);
+      if (success) {
+        session.finish(true);
+        onSend(accountId);
+      }
     },
     [form.scheduleSend, onSend, accountId],
   );
 
-  const getFormState = useCallback(
-    (): ComposeFormState => form.getFormState(),
-    [form.getFormState],
-  );
-
-  // Handle Cmd+Enter to send (capture phase to beat ProseMirror's Enter handler)
-  useEffect(() => {
-    const handleCmdEnter = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        void handleSend(e.shiftKey);
-      }
-    };
-
-    const container = containerRef.current;
-    if (container) {
-      container.addEventListener("keydown", handleCmdEnter, { capture: true });
-      return () => container.removeEventListener("keydown", handleCmdEnter, { capture: true });
-    }
-  }, [handleSend]);
-
-  // Handle Escape to cancel (bubble phase so ProseMirror processes Escape first)
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (
-          e.defaultPrevented ||
-          (e.target instanceof Element && e.target.matches('[data-autocomplete="open"]'))
-        )
-          return;
-        e.preventDefault();
-        onCancel(getFormState(), accountId);
-      }
-    };
-
-    const container = containerRef.current;
-    if (container) {
-      container.addEventListener("keydown", handleEscape);
-      return () => container.removeEventListener("keydown", handleEscape);
-    }
-  }, [onCancel, getFormState, accountId]);
+  useComposerKeys(containerRef, handleSend, onCancel);
 
   return (
     <div
@@ -1154,13 +1096,19 @@ export function NewEmailCompose({
           type="button"
           className="text-sm text-blue-600 dark:text-blue-400 mr-5"
           title="Save and close (Esc)"
-          onClick={() => onCancel(getFormState(), accountId)}
+          onClick={() => onCancel()}
         >
           ‹ Back
         </button>
         <span className="text-gray-900 dark:text-gray-100 font-medium text-sm">New Message</span>
+        <span role="status" className="ml-3 text-xs text-gray-500 dark:text-gray-400">
+          {session.status}
+        </span>
         <button
-          onClick={onDiscard ?? (() => onCancel(getFormState(), accountId))}
+          onClick={() => {
+            session.finish(true);
+            (onDiscard ?? onCancel)();
+          }}
           className="ml-auto p-1.5 text-gray-500 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 rounded transition-colors"
           title="Discard draft"
         >
@@ -1194,6 +1142,8 @@ export function NewEmailCompose({
                   else subjectInputRef.current?.focus();
                 }}
                 fieldId="to"
+                pending={form.pendingRecipients?.to}
+                onPending={form.onPending}
                 onChipDrop={(email, sourceField) =>
                   form.handleRecipientDrop("to", email, sourceField)
                 }
@@ -1268,6 +1218,8 @@ export function NewEmailCompose({
                 inputRef={ccInputRef}
                 onTab={() => bccInputRef.current?.focus()}
                 fieldId="cc"
+                pending={form.pendingRecipients?.cc}
+                onPending={form.onPending}
                 onChipDrop={(email, sourceField) =>
                   form.handleRecipientDrop("cc", email, sourceField)
                 }
@@ -1283,6 +1235,8 @@ export function NewEmailCompose({
                 inputRef={bccInputRef}
                 onTab={() => subjectInputRef.current?.focus()}
                 fieldId="bcc"
+                pending={form.pendingRecipients?.bcc}
+                onPending={form.onPending}
                 onChipDrop={(email, sourceField) =>
                   form.handleRecipientDrop("bcc", email, sourceField)
                 }

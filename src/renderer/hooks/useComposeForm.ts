@@ -1,4 +1,4 @@
-import type { ComposeAttachment } from "../../shared/types";
+import type { Snapshot } from "./useDraftSession";
 import { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import { useAppStore, type RestoredDraft } from "../store";
 import { useSignature } from "./useSignature";
@@ -9,7 +9,6 @@ import type {
   SendMessageResult,
   IpcResponse,
   ContactSuggestion,
-  ComposeMode,
   SendAsAlias,
 } from "../../shared/types";
 
@@ -60,6 +59,7 @@ export interface ComposeSendOptions {
 }
 
 export interface UseComposeFormOptions {
+  initialPending?: RestoredDraft["pendingRecipients"];
   restoredDelivery?: RestoredDraft["delivery"];
   accountId: string;
   initialTo?: string[];
@@ -72,23 +72,10 @@ export interface UseComposeFormOptions {
   replyInfo?: ReplyInfo | null;
   /** Whether this is a forward (strips threading headers from send) */
   isForward?: boolean;
-  /** Actual compose mode for undo-send context (defaults based on replyInfo/isForward) */
-  composeMode?: ComposeMode;
-  /** Email ID being replied to, for undo-send restore */
+  /** Original message for choosing a send-as identity. */
   replyToEmailId?: string;
   /** Source for auto-loading forwarded attachments */
   forwardAttachmentSource?: { emailId: string; accountId: string };
-}
-
-export interface ComposeFormState {
-  attachments?: ComposeAttachment[];
-  fromAddress?: string;
-  to: string[];
-  cc: string[];
-  bcc: string[];
-  subject: string;
-  bodyHtml: string;
-  bodyText: string;
 }
 
 export function useComposeForm({
@@ -101,19 +88,26 @@ export function useComposeForm({
   initialBodyText = "",
   replyInfo,
   isForward = false,
-  composeMode: explicitComposeMode,
   replyToEmailId,
   forwardAttachmentSource,
+  initialPending,
   restoredDelivery,
 }: UseComposeFormOptions) {
-  const composeMode = explicitComposeMode ?? (isForward ? "forward" : replyInfo ? "reply" : "new");
   // --- Address state ---
   // initialTo may contain formatted addresses ("Name <email>") from draft
   // restoration. Extract bare emails for form state and display names for nameMap.
   const [to, setTo] = useState<string[]>(() => initialTo.map(extractBareEmail));
   const [cc, setCc] = useState<string[]>(() => initialCc.map(extractBareEmail));
   const [bcc, setBcc] = useState<string[]>(() => initialBcc.map(extractBareEmail));
-  const [showCcBcc, setShowCcBcc] = useState(initialCc.length > 0 || initialBcc.length > 0);
+  const [pendingRecipients, setPending] = useState(initialPending);
+  const onPending = useCallback((field: string, value: string) => {
+    setPending((old) =>
+      (old?.[field as "to" | "cc" | "bcc"] ?? "") === value ? old : { ...old, [field]: value },
+    );
+  }, []);
+  const [showCcBcc, setShowCcBcc] = useState(
+    !!initialPending?.cc || !!initialPending?.bcc || initialCc.length > 0 || initialBcc.length > 0,
+  );
 
   // Auto-expand CC/BCC if they get populated (e.g., async draft restoration)
   useEffect(() => {
@@ -181,7 +175,10 @@ export function useComposeForm({
 
   // Subscribe to the reply email reactively so derivedFrom updates if emails load async
   const replyEmail = useAppStore((s) =>
-    replyToEmailId ? s.emails.find((e) => e.id === replyToEmailId) : undefined,
+    replyToEmailId
+      ? (s.emails.find((e) => e.id === replyToEmailId) ??
+        s.sentEmails.find((e) => e.id === replyToEmailId))
+      : undefined,
   );
 
   // Derive the default "from" address from aliases without storing in state.
@@ -292,14 +289,14 @@ export function useComposeForm({
   }, [forwardAttachmentSource?.emailId, forwardAttachmentSource?.accountId]);
 
   const addLocalFiles = useCallback(
-    (files: Array<{ filename: string; path: string; mimeType: string; size: number }>) => {
+    (files: Array<{ filename: string; content: string; mimeType: string; size: number }>) => {
       if (files.length === 0) return;
       const newAttachments: ComposeAttachmentItem[] = files.map((f) => ({
         id: `local-${Date.now()}-${f.filename}`,
         filename: f.filename,
         mimeType: f.mimeType,
         size: f.size,
-        path: f.path,
+        content: f.content,
       }));
       setComposeAttachments((prev) => [...prev, ...newAttachments]);
     },
@@ -310,8 +307,9 @@ export function useComposeForm({
     try {
       const result = await window.api.attachments.pickFiles();
       if (result.success) addLocalFiles(result.data);
-    } catch (err) {
-      console.error("Failed to pick files:", err);
+      else setError(result.error);
+    } catch {
+      setError("Could not read the selected files.");
     }
   }, [addLocalFiles]);
 
@@ -321,8 +319,8 @@ export function useComposeForm({
         const result = await window.api.attachments.describeDroppedFiles(files);
         if (result.success) addLocalFiles(result.data);
         else setError(result.error);
-      } catch (err) {
-        console.error("Failed to attach dropped files:", err);
+      } catch {
+        setError("Could not read the dropped files.");
       }
     },
     [addLocalFiles],
@@ -384,9 +382,8 @@ export function useComposeForm({
   const buildSendOptions = useCallback((): ComposeSendOptions => {
     const bodyWithSignature =
       signatureHtml && !restoredDelivery?.prepared ? `${bodyHtml}${signatureHtml}` : bodyHtml;
-    const fullBodyHtml = replyInfo?.quotedBody
-      ? `${bodyWithSignature}${replyInfo.quotedBody}`
-      : bodyWithSignature;
+    const fullBodyHtml =
+      bodyWithSignature + (replyInfo?.quotedBody ?? restoredDelivery?.quotedBody ?? "");
 
     const sendAttachments =
       composeAttachments.length > 0
@@ -462,7 +459,11 @@ export function useComposeForm({
           ...buildSendOptions(),
           delayMs,
           archiveThreadId:
-            (archiveOnce || sendAndArchive) && !isForward ? replyInfo?.threadId : undefined,
+            (archiveOnce || sendAndArchive || restoredDelivery?.archiveThreadId) &&
+            !isForward &&
+            !restoredDelivery?.isForward
+              ? (replyInfo?.threadId ?? restoredDelivery?.threadId)
+              : undefined,
         };
         const response: IpcResponse<SendMessageResult> = await window.api.compose.send(sendOptions);
         if (!response.success) {
@@ -477,18 +478,6 @@ export function useComposeForm({
             recipients: to.join(", "),
             scheduledAt: (dueAt ?? Date.now() + delayMs) - delayMs,
             delayMs,
-            composeContext: {
-              mode: composeMode,
-              replyToEmailId,
-              threadId: replyInfo?.threadId ?? restoredDelivery?.threadId,
-              bodyHtml,
-              bodyText,
-              to,
-              cc,
-              bcc,
-              subject,
-              optimisticEmailId: replyInfo ? "pending-" + id : undefined,
-            },
           });
         return response;
       } catch (err) {
@@ -511,8 +500,7 @@ export function useComposeForm({
       buildSendOptions,
       isForward,
       replyInfo,
-      composeMode,
-      replyToEmailId,
+      restoredDelivery,
     ],
   );
 
@@ -543,7 +531,10 @@ export function useComposeForm({
         const response = await window.api.scheduledSend.create({
           ...sendOptions,
           archiveThreadId:
-            useAppStore.getState().sendAndArchive && !isForward ? replyInfo?.threadId : undefined,
+            (useAppStore.getState().sendAndArchive || restoredDelivery?.archiveThreadId) &&
+            !sendOptions.isForward
+              ? sendOptions.threadId
+              : undefined,
           scheduledAt,
         });
 
@@ -588,7 +579,22 @@ export function useComposeForm({
 
   // --- Form state snapshot ---
   const getFormState = useCallback(
-    (): ComposeFormState => ({
+    (): Snapshot => ({
+      accountId,
+      prepared: restoredDelivery?.prepared,
+      threadId: replyInfo?.threadId ?? restoredDelivery?.threadId,
+      inReplyTo: replyInfo?.inReplyTo ?? restoredDelivery?.inReplyTo,
+      references: replyInfo?.references ?? restoredDelivery?.references,
+      isForward: isForward || !!restoredDelivery?.isForward,
+      isReply:
+        !!(replyInfo?.threadId ?? restoredDelivery?.threadId) &&
+        !isForward &&
+        !restoredDelivery?.isForward,
+      archiveThreadId: restoredDelivery?.archiveThreadId,
+      recipientNames: nameMap.size ? Object.fromEntries(nameMap) : undefined,
+      remindAt: remindAt ?? undefined,
+      quotedBody: replyInfo?.quotedBody ?? restoredDelivery?.quotedBody,
+      pendingRecipients,
       attachments: composeAttachments,
       fromAddress: from,
       to,
@@ -598,10 +604,34 @@ export function useComposeForm({
       bodyHtml,
       bodyText,
     }),
-    [to, cc, bcc, subject, bodyHtml, bodyText, composeAttachments, from],
+    [
+      to,
+      cc,
+      bcc,
+      subject,
+      bodyHtml,
+      bodyText,
+      composeAttachments,
+      from,
+      pendingRecipients,
+      accountId,
+      replyInfo,
+      isForward,
+      remindAt,
+      nameMap,
+      restoredDelivery?.prepared,
+      restoredDelivery?.threadId,
+      restoredDelivery?.inReplyTo,
+      restoredDelivery?.references,
+      restoredDelivery?.isForward,
+      restoredDelivery?.archiveThreadId,
+      restoredDelivery?.quotedBody,
+    ],
   );
 
   return {
+    pendingRecipients,
+    onPending,
     // Address state
     to,
     setTo,

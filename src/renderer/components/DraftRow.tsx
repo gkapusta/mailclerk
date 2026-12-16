@@ -82,7 +82,7 @@ function stripHtmlTags(html: string): string {
 export const DraftRow = React.memo(
   function DraftRow({ draft, isSelected, density, onClick }: DraftRowProps) {
     const ds = densityStyles[density] ?? densityStyles.default;
-    const recipients = draft.to.join(", ");
+    const recipients = [...draft.to, draft.pendingRecipients?.to].filter(Boolean).join(", ");
     const snippet = draft.bodyText || stripHtmlTags(draft.bodyHtml);
     const time = formatRelativeDate(draft.updatedAt);
 

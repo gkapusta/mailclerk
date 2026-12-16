@@ -23,6 +23,18 @@ export function Briefing() {
       </button>
       <dialog
         id="briefing"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (
+              e.clientX < rect.left ||
+              e.clientX > rect.right ||
+              e.clientY < rect.top ||
+              e.clientY > rect.bottom
+            )
+              e.currentTarget.close();
+          }
+        }}
         ref={ref}
         aria-label="Daily briefing"
         onKeyDown={(e) => {
@@ -40,7 +52,7 @@ export function Briefing() {
             )
           ].focus();
         }}
-        className="m-auto w-[570px] max-h-[78vh] overflow-y-auto rounded-2xl bg-white text-gray-900 shadow-xl backdrop:bg-gray-950/30 dark:bg-gray-800 dark:text-gray-100"
+        className="m-auto p-0 w-[570px] max-h-[86vh] overflow-y-auto rounded-2xl bg-white text-gray-900 shadow-xl backdrop:bg-gray-950/30 dark:bg-gray-800 dark:text-gray-100"
         onClose={() => setOpen(false)}
       >
         {open && <BriefingContent close={() => ref.current?.close()} />}

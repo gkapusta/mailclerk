@@ -2303,6 +2303,11 @@ export function saveLocalDraft(draft: LocalDraft): void {
       attachments: draft.attachments,
       references: draft.references,
       prepared: draft.prepared,
+      pendingRecipients: draft.pendingRecipients,
+      remindAt: draft.remindAt,
+      archiveThreadId: draft.archiveThreadId,
+      recipientNames: draft.recipientNames,
+      quotedBody: draft.quotedBody,
     }),
   );
 }

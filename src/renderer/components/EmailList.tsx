@@ -78,11 +78,17 @@ function EmailListImpl() {
   // keyboard navigation all switch to the same account in the same commit.
   const { threads } = useSplitFilteredThreads();
   const queryClient = useQueryClient();
+  const viewMode = useAppStore((s) => s.viewMode);
+  const activeSearchQuery = useAppStore((s) => s.activeSearchQuery);
+  const returningFromSearch = useRef(false);
   const cursor = useRef({ index: 0, scope: "" });
   // A correction or background triage may move a row out of this view.
   React.useLayoutEffect(() => {
     const state = useAppStore.getState();
-    if (state.viewMode !== "split" || state.activeSearchQuery || state.selectedDraftId) return;
+    if (activeSearchQuery) returningFromSearch.current = true;
+    if (viewMode !== "split" || activeSearchQuery || state.selectedDraftId) return;
+    const restore = returningFromSearch.current;
+    returningFromSearch.current = false;
     const visible = new Set(
       threads
         .filter((t) => state.currentSplitId !== "__drafts__" || !!t.draft?.body)
@@ -95,7 +101,10 @@ function EmailListImpl() {
         : threads;
     const index = rows.findIndex((t) => t.threadId === state.selectedThreadId);
     if (index >= 0) cursor.current = { index, scope };
-    else if (state.selectedThreadId || (cursor.current.scope !== scope && rows.length)) {
+    else if (
+      state.selectedThreadId ||
+      ((restore || cursor.current.scope !== scope) && rows.length)
+    ) {
       const position = Math.min(
         cursor.current.scope === scope ? cursor.current.index : 0,
         rows.length - 1,
@@ -112,7 +121,7 @@ function EmailListImpl() {
       state.setThreadsSelected([...state.selectedThreadIds].filter((id) => visible.has(id)));
     if (state.lastSelectedThreadId && !visible.has(state.lastSelectedThreadId))
       state.setLastSelectedThreadId(null);
-  }, [threads, currentSplitId, currentAccountId, selectedThreadId]);
+  }, [threads, currentSplitId, currentAccountId, selectedThreadId, viewMode, activeSearchQuery]);
   // Warm only the selected conversation after a brief pause. Rapid j/k repeats
   // cancel the timer, so browsing doesn't fetch every thread passed along the way.
   useEffect(() => {
@@ -161,7 +170,13 @@ function EmailListImpl() {
     (draft: LocalDraft) => {
       const restoredDraft = restoreLocalDraft(draft);
       // Forward drafts belong inline in their thread
-      if (!draft.prepared && draft.isForward && draft.inReplyTo) {
+      if (
+        !draft.prepared &&
+        !draft.quotedBody &&
+        draft.isForward &&
+        draft.inReplyTo &&
+        useAppStore.getState().emails.some((e) => e.id === draft.inReplyTo)
+      ) {
         setSelectedDraftId(null);
         setSelectedEmailId(draft.inReplyTo);
         setSelectedThreadId(draft.threadId ?? null);
@@ -616,7 +631,7 @@ function EmailListImpl() {
               {currentProgress.total.toLocaleString()}
             </span>
           </div>
-          <div className="w-full h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+          <div className="w-full h-1 bg-gray-200 dark:bg-gray-600 rounded-full overflow-hidden">
             <div
               className="h-full bg-blue-500 dark:bg-blue-400 rounded-full transition-all duration-300"
               style={{

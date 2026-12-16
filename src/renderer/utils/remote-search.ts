@@ -6,7 +6,7 @@ export async function searchAccounts(
   query: string,
   ids: string[],
   limit: number,
-  tokens?: Record<string, string>,
+  tokens?: Record<string, string | undefined>,
 ) {
   const pages = await Promise.all(
     ids.map(async (id) => {
@@ -35,40 +35,41 @@ export async function searchAccounts(
   return {
     emails,
     next: Object.keys(next).length ? next : null,
-    failed: pages.filter((p) => p.failed).length,
+    failed: Object.fromEntries(pages.filter((p) => p.failed).map((p) => [p.id, tokens?.[p.id]])),
   };
 }
-export async function loadRemotePage(more = false) {
-  const state = useAppStore.getState(),
-    query = state.activeSearchQuery,
-    tokens = more ? state.remoteSearchNextPageToken : null;
-  if (
-    !query ||
-    !state.isOnline ||
-    state.remoteSearchLoadingMore ||
-    (more && (!tokens || state.remoteSearchStatus !== "complete"))
-  )
-    return;
+// A failed account keeps its own cursor, including undefined for page one.
+// Loading more never retries that account or discards pages already fetched.
+export async function loadRemotePage(mode: boolean | "retry" = false) {
+  const state = useAppStore.getState();
+  const query = state.activeSearchQuery;
+  const tokens =
+    mode === "retry" ? state.failedSearchPages : mode ? state.remoteSearchNextPageToken : undefined;
+  if (!query || !state.isOnline || state.remoteSearchLoadingMore || (mode && !tokens)) return;
   const ids = tokens
     ? Object.keys(tokens)
     : state.currentAccountId
       ? [state.currentAccountId]
       : state.accounts.map((a) => a.id);
   const current = createSearchResponseGuard();
-  if (more) state.setRemoteSearchLoadingMore(true);
+  if (mode) state.setRemoteSearchLoadingMore(true);
   else state.setRemoteSearching();
   try {
     const { emails, next, failed } = await searchAccounts(query, ids, 50, tokens ?? undefined);
     if (!current()) return;
-    if (more) state.appendRemoteSearchResults(emails);
+    if (mode) state.appendRemoteSearchResults(emails);
     else state.setRemoteSearchResults(emails);
-    state.setRemoteSearchNextPageToken(next);
-    if (failed)
-      state.setRemoteSearchError(
-        "Could not search " + failed + " account(s). Retry to refresh results.",
-      );
-  } catch {
-    if (current()) state.setRemoteSearchError("Gmail search failed. Try again.");
+    const pages = { ...(mode === "retry" ? state.remoteSearchNextPageToken : {}), ...next };
+    const failedSearchPages = { ...(mode === true ? state.failedSearchPages : {}), ...failed };
+    const unavailable = Object.keys(failedSearchPages).map(
+      (id) => state.accounts.find((a) => a.id === id)?.email ?? "an account",
+    );
+    useAppStore.setState({
+      remoteSearchNextPageToken: Object.keys(pages).length ? pages : null,
+      failedSearchPages,
+      remoteSearchError: unavailable.length ? "Couldn’t search " + unavailable.join(", ") : null,
+      remoteSearchStatus: unavailable.length ? "error" : "complete",
+    });
   } finally {
     if (current()) state.setRemoteSearchLoadingMore(false);
   }
