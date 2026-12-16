@@ -295,6 +295,8 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
         index === searchAllMailIndex ? SEARCH_ALL_KEY : (displayResults[index]?.id ?? null);
       switch (e.key) {
         case "Escape":
+          e.preventDefault();
+          e.stopPropagation();
           onClose();
           break;
         case "ArrowDown":
@@ -308,6 +310,7 @@ export function SearchBar({ isOpen, onClose }: SearchBarProps) {
           break;
         case "Enter":
           e.preventDefault();
+          e.stopPropagation();
           if (selectedIndex >= 0 && selectedIndex < displayResults.length) {
             // User explicitly navigated to a result, select it
             openQuickResult(displayResults[selectedIndex]);
